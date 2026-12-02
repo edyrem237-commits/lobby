@@ -2214,6 +2214,254 @@ await test('screenshot: lobby view', async () => {
   await p.context().close();
 });
 
+
+await test('flashcards: visible side is always editable after flip; back text and doodles persist', async () => {
+  const p = await newPage('test&fresh');
+  const id = await L(p, () => window.__lobby.newDeck());
+  await L(p, (id) => window.__lobby.open(id), id);
+  await p.waitForTimeout(200);
+  if (!(await L(p, () => window.__lobby.flashcards().total))) await L(p, () => window.__lobby.flashcardsApi.add('FRONT TEXT', ''));
+  else await L(p, () => window.__lobby.flashcardsApi.edit('FRONT TEXT', ''));
+  await p.waitForTimeout(50);
+  const frontHit = await L(p, () => {
+    const r = document.getElementById('fcFront').getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return el?.id || el?.tagName;
+  });
+  assert(frontHit === 'fcFront' || frontHit === 'fcFrontArt', 'front face is hittable before flip: ' + frontHit);
+  await L(p, () => window.__lobby.flashcardsApi.flip());
+  await p.waitForTimeout(600);
+  const backHit = await L(p, () => {
+    const r = document.getElementById('fcBack').getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { id: el?.id, tag: el?.tagName };
+  });
+  assert(backHit.id === 'fcBack' || backHit.id === 'fcBackArt', 'after flip, the back face receives hits (not the front): ' + JSON.stringify(backHit));
+  await L(p, () => {
+    const el = document.getElementById('fcBack');
+    el.focus();
+    el.value = 'BACK TEXT written after flip';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await L(p, () => document.getElementById('fcDraw').click());
+  await p.waitForTimeout(80);
+  const drawHit = await L(p, () => {
+    const r = document.getElementById('fcBack').getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return el?.id || el?.tagName;
+  });
+  assert(drawHit === 'fcBackArt', 'draw mode: back canvas is hittable: ' + drawHit);
+  const doodled = await L(p, () => {
+    const cv = document.getElementById('fcBackArt');
+    const r = cv.getBoundingClientRect();
+    const ev = (type, x, y, buttons) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: r.left + x, clientY: r.top + y, pointerId: 1, isPrimary: true, button: 0, buttons, pointerType: 'mouse' }));
+    ev('pointerdown', r.width * 0.3, r.height * 0.4, 1);
+    ev('pointermove', r.width * 0.6, r.height * 0.55, 1);
+    ev('pointerup', r.width * 0.6, r.height * 0.55, 0);
+    return window.__lobby.flashcardsApi.art('back');
+  });
+  assert(doodled.some((l) => l.type === 'stroke' && l.points?.length >= 2), 'doodle landed on the back after flip: ' + JSON.stringify(doodled));
+  await p.screenshot({ path: path.join(SHOTS, 'flashcard-back-edit.png') });
+  await L(p, () => window.__lobby.flashcardsApi.flip()); // back to front
+  await p.waitForTimeout(600);
+  const frontVal = await L(p, () => document.getElementById('fcFront').value);
+  assert(frontVal.includes('FRONT TEXT'), 'front text still there: ' + frontVal);
+  await L(p, () => window.__lobby.flashcardsApi.flip()); // back again
+  await p.waitForTimeout(600);
+  const backVal = await L(p, () => document.getElementById('fcBack').value);
+  assert(backVal.includes('BACK TEXT written after flip'), 'back text persisted after leaving and returning: ' + backVal);
+  await L(p, () => window.__lobby.flashcardsApi.close());
+  const saved = await L(p, (id) => window.__lobby.doc().objects.find((o) => o.id === id), id);
+  const card = saved.data.cards[saved.data.cards.length - 1];
+  assert(card.back.includes('BACK TEXT written after flip'), 'back text saved on the card');
+  assert((card.backLayers || []).some((l) => l.type === 'stroke'), 'back doodle saved on the card');
+  noErrors(p, 'fc back edit');
+  await p.context().close();
+  return 'back hits + text + doodle persist, shots/flashcard-back-edit.png';
+});
+
+
+await test('whiteboard: text box resize reflows (wraps) instead of scaling glyphs; Shift+drag scales font', async () => {
+  const p = await newPage('test&fresh');
+  const id = await idByTitle(p, 'Whiteboard (wall)');
+  await L(p, (id) => window.__lobby.open(id), id);
+  await p.waitForTimeout(200);
+  const made = await L(p, () => {
+    const api = window.__lobby.boardApi;
+    api.fitView();
+    const text = 'The quick brown fox jumps over the lazy dog again and again.';
+    const l = api.addText(80, 80, 640, 70, { text, color: '#111827', fontSize: 32 });
+    api.selectId(l.id);
+    return { id: l.id, w: l.w, h: l.h, fontSize: l.fontSize, text };
+  });
+  const afterWidth = await L(p, (made) => {
+    const api = window.__lobby.boardApi;
+    api.setTool('select');
+    api.selectId(made.id);
+    const l = api.layers().find((x) => x.id === made.id);
+    const hr = api.handleR();
+    const handle = api.clientOf(l.x + l.w, l.y + l.h);
+    const dest = api.clientOf(l.x + 220, l.y + l.h);
+    const cv = document.getElementById('boardCanvas');
+    const ev = (type, x, y, buttons, shift) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, buttons, pointerType: 'mouse', shiftKey: !!shift }));
+    ev('pointerdown', handle.x, handle.y, 1, false);
+    ev('pointermove', dest.x, dest.y, 1, false);
+    ev('pointerup', dest.x, dest.y, 0, false);
+    const n = api.layers().find((x) => x.id === made.id);
+    return { w: n.w, h: n.h, fontSize: n.fontSize, x: n.x, y: n.y };
+  }, made);
+  assert(afterWidth.fontSize === made.fontSize, 'plain resize must not change font size: ' + afterWidth.fontSize);
+  assert(afterWidth.w < made.w * 0.6, 'width shrank: ' + made.w + ' -> ' + afterWidth.w);
+  assert(afterWidth.h > made.h * 1.2, 'height grew to fit wrapped lines: ' + made.h + ' -> ' + afterWidth.h);
+  const afterShift = await L(p, (id) => {
+    const api = window.__lobby.boardApi;
+    const l = api.layers().find((x) => x.id === id);
+    const fs0 = l.fontSize, w0 = l.w;
+    const handle = api.clientOf(l.x + l.w, l.y + l.h);
+    const dest = api.clientOf(l.x + l.w + 160, l.y + l.h + 80);
+    const cv = document.getElementById('boardCanvas');
+    const ev = (type, x, y, buttons, shift) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, buttons, pointerType: 'mouse', shiftKey: !!shift }));
+    ev('pointerdown', handle.x, handle.y, 1, true);
+    ev('pointermove', dest.x, dest.y, 1, true);
+    ev('pointerup', dest.x, dest.y, 0, true);
+    const n = api.layers().find((x) => x.id === id);
+    return { w: n.w, h: n.h, fontSize: n.fontSize, fs0, w0 };
+  }, made.id);
+  assert(afterShift.fontSize > afterShift.fs0, 'Shift+drag scales font size: ' + afterShift.fs0 + ' -> ' + afterShift.fontSize);
+  assert(afterShift.w > afterShift.w0, 'Shift+drag also grows width: ' + afterShift.w0 + ' -> ' + afterShift.w);
+  // additive scale migration
+  await L(p, () => document.getElementById('boardDone').click());
+  await p.waitForTimeout(80);
+  await L(p, (id) => {
+    const o = window.__lobby.doc().objects.find((x) => x.id === id);
+    // doc() is a clone; open, then mutate live layers
+    window.__lobby.open(id);
+  }, id);
+  await p.waitForTimeout(120);
+  const migrated = await L(p, () => {
+    const api = window.__lobby.boardApi;
+    const l = api.addText(80, 400, 300, 60, { text: 'Scaled legacy', fontSize: 20, color: '#1d4ed8' });
+    l.scale = 2;
+    document.getElementById('boardDone').click();
+    window.__lobby.open(window.__lobby.byTitle('Whiteboard (wall)').id);
+    const n = window.__lobby.boardApi.layers().find((x) => x.id === l.id);
+    return n ? { fontSize: n.fontSize, scale: n.scale, text: n.text } : null;
+  });
+  // open after close — need to reopen properly
+  // The click+open above is inside one evaluate; boardDone + open should work.
+  assert(migrated && migrated.fontSize === 40, 'legacy scale baked into fontSize: ' + JSON.stringify(migrated));
+  assert(migrated.scale === undefined, 'scale field removed after migrate');
+  // screenshot of a wrapped box in Caveat/Inter later also, but capture reflow here
+  // Re-select the first text and snap
+  await p.waitForTimeout(100);
+  await L(p, (id) => { const api = window.__lobby.boardApi; api.fitView(); api.selectId(id); }, made.id);
+  await p.waitForTimeout(80);
+  await p.screenshot({ path: path.join(SHOTS, 'wb-text-reflow.png') });
+  await L(p, () => document.getElementById('boardDone').click());
+  noErrors(p, 'text reflow');
+  await p.context().close();
+  return `reflow ${made.w}x${made.h} @${made.fontSize} -> ${afterWidth.w}x${afterWidth.h} @${afterWidth.fontSize}; Shift font ${afterShift.fs0}->${afterShift.fontSize}; shots/wb-text-reflow.png`;
+});
+
+
+await test('fonts: picker (system + bundled + import) applies, persists, and is loaded before bake', async () => {
+  const p = await newPage('test&fresh');
+  const bundled = await L(p, async () => {
+    await window.__lobby.fontsApi.loadBundled();
+    const all = window.__lobby.fontsApi.all();
+    const ids = all.map((f) => f.id);
+    const interCss = window.__lobby.fontsApi.css('inter');
+    await window.__lobby.fontsApi.loadFor([interCss], 48);
+    const ready = window.__lobby.fontsApi.ready([interCss], 48);
+    return { ids, ready, names: all.map((f) => f.name) };
+  });
+  assert(bundled.ids.includes('arial') && bundled.ids.includes('georgia') && bundled.ids.includes('times'), 'system fonts listed: ' + bundled.ids.join(','));
+  assert(bundled.ids.includes('inter') && bundled.ids.includes('lora') && bundled.ids.includes('jetbrains-mono') && bundled.ids.includes('caveat'), 'bundled fonts listed');
+  assert(bundled.ready, 'Inter is loaded (document.fonts.check) before bake');
+
+  const id = await idByTitle(p, 'Whiteboard (wall)');
+  await L(p, (id) => window.__lobby.open(id), id);
+  await p.waitForTimeout(200);
+  const applied = await L(p, () => {
+    const api = window.__lobby.boardApi;
+    api.fitView();
+    const l = api.addText(100, 120, 700, 120, { text: 'The quick brown fox — Inter', color: '#111827', fontSize: 48, font: 'inter' });
+    api.selectId(l.id);
+    api.setFont('caveat');
+    const n = api.layers().find((x) => x.id === l.id);
+    const picker = document.getElementById('boardFontFamily');
+    return { font: n.font, pickerValue: picker?.value, options: [...(picker?.options || [])].map((o) => o.value), label: picker?.closest('label')?.textContent };
+  });
+  assert(applied.font === 'caveat', 'setFont stored catalog id: ' + applied.font);
+  assert(applied.pickerValue === 'caveat', 'picker shows Caveat');
+  assert(applied.options.includes('georgia') && applied.options.includes('inter') && applied.options.includes('__import__'), 'picker has system, bundled, and Import…');
+
+  const fontBuf = readFileSync(path.join(ROOT, 'tests/fixtures/sample-font.woff2'));
+  const imported = await L(p, async (b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const file = new File([bin], 'SampleDisplay.woff2', { type: 'font/woff2' });
+    const rec = await window.__lobby.fontsApi.importFile(file);
+    const api = window.__lobby.boardApi;
+    api.setFont(rec.id);
+    const n = api.selected();
+    const css = window.__lobby.fontsApi.css(rec.id);
+    await window.__lobby.fontsApi.loadFor([css], 48);
+    const ready = window.__lobby.fontsApi.ready([css], 48);
+    return { rec, font: n?.font, ready, css, assets: window.__lobby.doc().assets.filter((a) => a.kind === 'font').map((a) => ({ id: a.id, mime: a.mime, family: a.family, w: a.width, h: a.height })) };
+  }, fontBuf.toString('base64'));
+  assert(imported.rec && imported.rec.kind === 'user' && imported.rec.id.startsWith('user:'), 'import returns a user font: ' + JSON.stringify(imported.rec));
+  assert(imported.font === imported.rec.id, 'selected text uses the imported font id');
+  assert(imported.ready, 'imported font is loaded before bake');
+  assert(imported.assets.length >= 1 && imported.assets[0].mime.includes('woff') && imported.assets[0].w === 0, 'font asset stored in save (w/h 0): ' + JSON.stringify(imported.assets));
+
+  await L(p, (userFont) => {
+    const api = window.__lobby.boardApi;
+    const cur = api.layers().find((l) => l.type === 'text') || api.selected();
+    api.selectId(cur.id);
+    api.setFont('caveat');
+    cur.text = 'Handwriting with Caveat';
+    cur.fontSize = 56;
+    cur.h = 90;
+    api.addText(100, 250, 800, 70, { text: 'Sans with Inter', color: '#1d4ed8', fontSize: 40, font: 'inter' });
+    api.addText(100, 360, 800, 70, { text: 'Imported SampleDisplay', color: '#15803d', fontSize: 36, font: userFont });
+    api.selectId(cur.id);
+    api.fitView();
+  }, imported.rec.id);
+  await p.waitForSelector('#boardEditor:not(.hidden)');
+  await p.waitForTimeout(400);
+  await p.screenshot({ path: path.join(SHOTS, 'font-picker.png') });
+  await L(p, () => document.getElementById('boardDone').click());
+
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  assert(validateV2(exported), 'schema v2 accepts font assets and text.font: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+  const board = exported.objects.find((o) => o.title === 'Whiteboard (wall)');
+  assert(board.data.layers.some((l) => l.type === 'text' && String(l.font).startsWith('user:')), 'export includes user font id on a text layer');
+  assert(exported.assets.some((a) => a.kind === 'font' && a.bytes && a.hash), 'export includes the font asset bytes');
+
+  // paper font mark (Tiptap) if a paper is handy
+  const paperId = await idByTitle(p, 'Welcome to the Lobby');
+  if (paperId) {
+    await L(p, (id) => window.__lobby.open(id), paperId);
+    await p.waitForTimeout(200);
+    const paper = await L(p, () => {
+      const st = window.__lobby.paperEditor();
+      const picker = document.getElementById('paperFontFamily');
+      st.editor.commands.selectAll();
+      st.editor.commands.setFontFamily(window.__lobby.fontsApi.css('georgia'));
+      const json = st.editor.getJSON();
+      const has = JSON.stringify(json).includes('fontFamily') || JSON.stringify(json).includes('Georgia');
+      return { hasPicker: !!picker, options: [...(picker?.options || [])].map((o) => o.value), hasMark: has };
+    });
+    assert(paper.hasPicker && paper.options.includes('inter'), 'paper toolbar has a font picker');
+    assert(paper.hasMark, 'Tiptap stored a fontFamily mark');
+    await L(p, () => document.getElementById('paperDone').click());
+  }
+
+  noErrors(p, 'fonts');
+  await p.context().close();
+  return `catalog ${bundled.ids.length} faces, import + persist, shots/font-picker.png`;
+});
+
 await browser.close(); server.close();
 const failed = results.filter((r) => !r.ok);
 writeFileSync(path.join(ROOT, 'tests/out/results.json'), JSON.stringify(results, null, 2));

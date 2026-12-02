@@ -2,16 +2,17 @@
 // Data = { layers:[{type:'stroke'|'image'|'line'|'text', ...}] } in board units (later = on top).
 import { app, markDirty, requestRender } from '../state.js';
 import { $, show, toast } from './dom.js';
-import { renderBoard } from '../world/boardRender.js';
+import { renderBoard, textBoxFitHeight, normalizeTextLayer } from '../world/boardRender.js';
 import { player } from '../player.js';
 import * as THREE from 'three';
 import { assetById, assetDataURL, assetImage } from './assets.js';
 import { uid, nowISO, fmtDate } from '../util.js';
 import { pressActions } from '../input/input.js';
 import { openColorPicker, closeColorPicker, rememberColor, normalizeHex, setColorConsumer, isPickerOpen } from './colorPicker.js';
+import { fontCss, fillFontSelect, pickAndImportFont, loadFontsFor, fontsUsedInLayers, bakeWhenFontsReady } from './fonts.js';
 
 const COLORS = ['#111827', '#b91c1c', '#1d4ed8', '#15803d', '#d97706', '#7c3aed', '#ffffff'];
-const S = { rec: null, data: null, tool: 'pen', color: COLORS[0], width: 6, fontSize: 32, arrow: false, undo: [], redo: [], startJSON: '', drawing: null, sel: null, sels: [], drag: null, scale: 1, viewZoom: 1, vx: 0, vy: 0, fit: 1, viewW: 1, viewH: 1, dpr: 1, space: false, pointers: new Map(), pinch: null, editing: null, _rd: false };
+const S = { rec: null, data: null, tool: 'pen', color: COLORS[0], width: 6, fontSize: 32, fontId: 'system', arrow: false, undo: [], redo: [], startJSON: '', drawing: null, sel: null, sels: [], drag: null, scale: 1, viewZoom: 1, vx: 0, vy: 0, fit: 1, viewW: 1, viewH: 1, dpr: 1, space: false, pointers: new Map(), pinch: null, editing: null, _rd: false };
 
 function primary() { return S.sels[S.sels.length - 1] || null; }
 function allSels() {
@@ -79,7 +80,21 @@ function buildToolbar() {
   tb.appendChild(hist);
   sep();
   const lab = document.createElement('label'); lab.className = 'small'; lab.innerHTML = 'Size <input type="range" id="boardWidth" min="1" max="40" step="1"> <span id="boardWidthVal"></span>'; tb.appendChild(lab);
-  const flab = document.createElement('label'); flab.className = 'small'; flab.id = 'boardFontLab'; flab.innerHTML = 'Font <input type="range" id="boardFont" min="14" max="96" step="1"> <span id="boardFontVal"></span>'; tb.appendChild(flab);
+  const flab = document.createElement('label'); flab.className = 'small'; flab.id = 'boardFontLab'; flab.innerHTML = 'Text size <input type="range" id="boardFont" min="14" max="96" step="1"> <span id="boardFontVal"></span>'; tb.appendChild(flab);
+  const famLab = document.createElement('label'); famLab.className = 'small'; famLab.id = 'boardFontFamLab'; famLab.textContent = 'Family ';
+  const fam = document.createElement('select'); fam.id = 'boardFontFamily'; fam.className = 'fontPicker'; fam.title = 'Font family';
+  famLab.appendChild(fam); tb.appendChild(famLab);
+  fillFontSelect(fam, S.fontId);
+  fam.onchange = async () => {
+    if (fam.value === '__import__') {
+      const rec = await pickAndImportFont();
+      fillFontSelect(fam, rec?.id || S.fontId);
+      if (!rec) return;
+      applyFont(rec.id);
+      return;
+    }
+    applyFont(fam.value);
+  };
   sep();
   btn('➤ Arrow', 'Arrowhead on new lines (toggle). Also applies to the selected line.', () => {
     S.arrow = !S.arrow;
@@ -108,8 +123,23 @@ function buildToolbar() {
   fs.oninput = () => {
     S.fontSize = +fs.value; $('boardFontVal').textContent = S.fontSize;
     const ts = allSels().filter((l) => l.type === 'text' && !l.locked);
-    if (ts.length) { snapshot(); for (const l of ts) l.fontSize = S.fontSize; if (S.editing) syncTextEditor(); draw(); }
+    if (ts.length) { snapshot(); for (const l of ts) { l.fontSize = S.fontSize; l.h = textBoxFitHeight(l); } if (S.editing) syncTextEditor(); draw(); }
   };
+}
+function applyFont(id) {
+  S.fontId = id || 'system';
+  const ts = allSels().filter((l) => l.type === 'text' && !l.locked);
+  const css = fontCss(S.fontId);
+  const paint = () => { if (S.editing) syncTextEditor(); draw(); };
+  if (ts.length) {
+    snapshot();
+    for (const l of ts) { l.font = S.fontId; l.h = textBoxFitHeight(l); }
+    paint();
+    loadFontsFor([css]).then(paint);
+  }
+  const sel = $('boardFontFamily');
+  if (sel) fillFontSelect(sel, S.fontId);
+  refreshToolbar();
 }
 function refreshToolbar() {
   for (const b of $('boardToolbar').querySelectorAll('button[data-k]')) {
@@ -119,7 +149,15 @@ function refreshToolbar() {
   const d = $('boardToolbar').querySelector('[data-k="delimg"]'); if (d) d.disabled = !allSels().some((l) => !l.locked);
   const cur = S.drag?.mode === 'pan' || S.space ? 'grab' : S.tool === 'select' ? 'default' : S.tool === 'eraser' ? 'cell' : S.tool === 'text' ? 'text' : 'crosshair';
   $('boardCanvas').style.cursor = cur;
-  const fl = $('boardFontLab'); if (fl) fl.style.display = (S.tool === 'text' || allSels().some((l) => l.type === 'text')) ? '' : 'none';
+  const showFont = (S.tool === 'text' || allSels().some((l) => l.type === 'text'));
+  const fl = $('boardFontLab'); if (fl) fl.style.display = showFont ? '' : 'none';
+  const ff = $('boardFontFamLab'); if (ff) ff.style.display = showFont ? '' : 'none';
+  const sel = $('boardFontFamily');
+  if (sel && sel.value !== '__import__') {
+    const tsel = allSels().find((l) => l.type === 'text');
+    const cur = tsel?.font || S.fontId;
+    fillFontSelect(sel, cur);
+  }
   const chip = $('boardColorBtn')?.querySelector('.chip'); if (chip) chip.style.background = S.color;
   refreshLayers();
 }
@@ -148,7 +186,12 @@ export function initBoardEditor() {
     if (e.key === 'Escape') { e.preventDefault(); endTextEdit(true); return; }
   });
   te.addEventListener('input', () => {
-    if (S.editing) { S.editing.text = te.value; dirty3d(); }
+    if (!S.editing) return;
+    S.editing.text = te.value;
+    S.editing.h = textBoxFitHeight(S.editing);
+    syncTextEditor();
+    draw();
+    dirty3d();
   });
   te.addEventListener('blur', () => { if (S.editing) endTextEdit(true); });
   $('boardEditor').addEventListener('keydown', (e) => {
@@ -525,7 +568,26 @@ function onMove(e) {
   const l = S.drag?.target || (S.sels.length === 1 ? primary() : null);
   if (S.drag && l && !l.locked && S.drag.orig) {
     const o = S.drag.orig, dx = p.x - S.drag.start.x, dy = p.y - S.drag.start.y;
-    if (S.drag.mode === 'resize' && (l.type === 'image' || l.type === 'text')) {
+    if (S.drag.mode === 'resize' && l.type === 'text') {
+      if (e.shiftKey) {
+        const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+        const d0 = Math.hypot(o.w / 2, o.h / 2) || 1, d1 = Math.hypot(p.x - cx, p.y - cy);
+        const k = Math.max(0.2, d1 / d0);
+        l.w = r1(Math.max(40, o.w * k));
+        l.fontSize = Math.max(8, Math.round((o.fontSize || 28) * k));
+        l.h = textBoxFitHeight(l);
+        l.x = r1(cx - l.w / 2);
+        l.y = r1(cy - l.h / 2);
+      } else {
+        // Change width, reflow/wrap the same glyphs, grow height to fit. Do not scale font size.
+        l.w = r1(Math.max(40, p.x - o.x));
+        l.x = o.x;
+        l.y = o.y;
+        l.fontSize = o.fontSize;
+        l.h = textBoxFitHeight(l);
+      }
+      if (S.editing === l) syncTextEditor();
+    } else if (S.drag.mode === 'resize' && l.type === 'image') {
       const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
       const d0 = Math.hypot(o.w / 2, o.h / 2), d1 = Math.hypot(p.x - cx, p.y - cy);
       const k = Math.max(0.05, d1 / d0);
@@ -874,6 +936,8 @@ function restoreWalkCam() {
 
 export function openBoard(rec) {
   S.rec = rec; S.data = rec.obj.data; S.undo = []; S.redo = []; selectOnly(null); S.tool = 'pen';
+  for (const l of S.data.layers || []) if (l.type === 'text') normalizeTextLayer(l);
+  bakeWhenFontsReady(fontsUsedInLayers(S.data.layers), () => draw());
   S.startJSON = JSON.stringify(S.data.layers);
   S.space = false; S.pointers.clear(); S.pinch = null; S.editing = null;
   app.mode = 'board';
@@ -938,7 +1002,7 @@ function syncTextEditor() {
   te.style.left = `${x}px`; te.style.top = `${y}px`; te.style.width = `${Math.max(40, w)}px`; te.style.height = `${Math.max(24, h)}px`;
   te.style.fontSize = `${(l.fontSize || 28) * viewK()}px`;
   te.style.color = l.color || '#111827';
-  te.style.fontFamily = l.font || 'system-ui, "Segoe UI", sans-serif';
+  te.style.fontFamily = fontCss(l.font);
   te.style.lineHeight = '1.25';
 }
 
@@ -953,7 +1017,8 @@ function endTextEdit(commit) {
 function addTextAt(x, y, w, h, opts = {}) {
   if (!S.data) return null;
   snapshot();
-  const l = { type: 'text', id: uid('txt'), x: r1(x), y: r1(y), w: r1(w), h: r1(h), text: opts.text ?? '', color: opts.color || S.color, fontSize: opts.fontSize ?? S.fontSize };
+  const l = { type: 'text', id: uid('txt'), x: r1(x), y: r1(y), w: r1(w), h: r1(h), text: opts.text ?? '', color: opts.color || S.color, fontSize: opts.fontSize ?? S.fontSize, font: opts.font ?? S.fontId };
+  if (l.text) l.h = Math.max(l.h, textBoxFitHeight(l));
   S.data.layers.push(l);
   selectOnly(l); S.tool = 'select'; refreshToolbar(); draw();
   return l;
@@ -985,7 +1050,9 @@ export const boardEditorApi = {
   addText: addTextAt,
   startEdit: (id) => { const l = S.data?.layers.find((x) => x.id === id); if (l) startTextEdit(l); return !!S.editing; },
   endEdit: () => endTextEdit(true),
-  setFontSize: (n) => { S.fontSize = n; const ts = allSels().filter((l) => l.type === 'text' && !l.locked); if (ts.length) { snapshot(); for (const l of ts) l.fontSize = n; draw(); } },
+  setFontSize: (n) => { S.fontSize = n; const ts = allSels().filter((l) => l.type === 'text' && !l.locked); if (ts.length) { snapshot(); for (const l of ts) { l.fontSize = n; l.h = textBoxFitHeight(l); } if (S.editing) syncTextEditor(); draw(); } },
+  setFont: (id) => applyFont(id),
+  fontId: () => S.fontId,
   setColor: (c) => applyColor(c),
   handleR,
   setWidth: (w) => { S.width = w; },

@@ -1,6 +1,8 @@
 // Flat paper editor built on Tiptap (ProseMirror). Body is stored as Tiptap JSON.
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
+import { FontFamily } from './fontFamily.js';
+import { fillFontSelect, pickAndImportFont, fontCss } from './fonts.js';
 import { app, markDirty, canEdit } from '../state.js';
 import { $, show, toast } from './dom.js';
 import { refreshPaper } from '../world/objects.js';
@@ -74,6 +76,37 @@ function buildToolbar() {
     b.onclick = () => { if (!editor) return; t.run(editor.chain().focus()).run(); updateActive(); };
     tb.appendChild(b);
   }
+  const lab = document.createElement('label');
+  lab.className = 'small';
+  lab.textContent = 'Font ';
+  const sel = document.createElement('select');
+  sel.id = 'paperFontFamily';
+  sel.className = 'fontPicker';
+  sel.title = 'Font family';
+  fillFontSelect(sel, cur?.obj.data.font || 'system');
+  sel.onchange = async () => {
+    if (!editor) return;
+    if (sel.value === '__import__') {
+      const rec = await pickAndImportFont();
+      fillFontSelect(sel, rec?.id || 'system');
+      if (!rec) return;
+      applyPaperFont(rec.id);
+      return;
+    }
+    applyPaperFont(sel.value);
+  };
+  lab.appendChild(sel);
+  tb.appendChild(lab);
+}
+function applyPaperFont(id) {
+  if (!editor) return;
+  const css = fontCss(id);
+  const empty = editor.state.selection.empty;
+  if (empty && cur && !app.readOnly) cur.obj.data.font = id;
+  editor.chain().focus().setFontFamily(css).run();
+  const sel = $('paperFontFamily');
+  if (sel) fillFontSelect(sel, id);
+  updateActive();
 }
 function updateActive() {
   if (!editor) return;
@@ -82,6 +115,12 @@ function updateActive() {
     const b = $('paperToolbar').querySelector(`[data-k="${t.k}"]`);
     const on = Array.isArray(t.active) ? editor.isActive(...t.active) : editor.isActive(t.active);
     b?.classList.toggle('on', on);
+  }
+  const sel = $('paperFontFamily');
+  if (sel && sel !== document.activeElement && sel.value !== '__import__') {
+    const attrs = editor.getAttributes('fontFamily');
+    const curFont = attrs?.font || cur?.obj.data.font || 'system';
+    fillFontSelect(sel, curFont);
   }
 }
 
@@ -110,7 +149,7 @@ export function openPaper(rec, opts = {}) {
   editor?.destroy();
   editor = new Editor({
     element: $('paperBody'),
-    extensions: [StarterKit.configure({ link: false })],
+    extensions: [StarterKit.configure({ link: false }), FontFamily],
     content: o.data.body || emptyBody(),
     editable: !app.readOnly,
     onTransaction: updateActive,

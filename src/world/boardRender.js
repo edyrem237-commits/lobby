@@ -1,5 +1,6 @@
 // Draws vector strokes, straight lines, and image layers onto a 2D canvas (editor and 3D board texture).
 import { assetImage } from '../ui/assets.js';
+import { fontCss } from '../ui/fonts.js';
 
 export function renderBoard(canvas, data, onImg, opts) {
   const g = canvas.getContext('2d');
@@ -76,9 +77,35 @@ export function wrapTextLines(g, text, maxW) {
   return lines;
 }
 
+let _measure;
+function measureCtx() {
+  if (!_measure) _measure = (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8) : document.createElement('canvas')).getContext('2d');
+  return _measure;
+}
+
+/** Height of a text layer if the box grows to fit wrapped lines at the current font size (no glyph scaling). */
+export function textBoxFitHeight(l) {
+  const size = l.fontSize || 28;
+  const g = measureCtx();
+  g.font = `${size}px ${fontCss(l.font)}`;
+  const lines = wrapTextLines(g, l.text, Math.max(8, (l.w || 40) - 8));
+  const n = Math.max(1, lines.length);
+  return Math.max(size + 8, Math.ceil(n * size * 1.25 + 8));
+}
+
+/** Additive migration for schema-2 text layers (fontSize stays the authority; old scale is baked in). */
+export function normalizeTextLayer(l) {
+  if (!l || l.type !== 'text') return l;
+  if (typeof l.scale === 'number' && l.scale !== 1) {
+    l.fontSize = Math.max(8, Math.round((l.fontSize || 28) * l.scale));
+    delete l.scale;
+  }
+  return l;
+}
+
 export function drawTextBox(g, l) {
   const size = l.fontSize || 28;
-  const font = `${size}px ${l.font || 'system-ui, "Segoe UI", sans-serif'}`;
+  const font = `${size}px ${fontCss(l.font)}`;
   g.save();
   g.beginPath();
   g.rect(l.x, l.y, l.w, l.h);

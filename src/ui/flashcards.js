@@ -6,6 +6,7 @@ import { fmtDate, nowISO, uid, deepClone } from '../util.js';
 import { emptyCard } from '../save/schema.js';
 import { refreshDeckTitle } from '../world/objects.js';
 import { renderBoard } from '../world/boardRender.js';
+import { bakeWhenFontsReady, fontsUsedInLayers } from './fonts.js';
 import { openColorPicker, rememberColor, normalizeHex, setColorConsumer } from './colorPicker.js';
 
 export const CARD_ART = { w: 800, h: 520 };
@@ -163,14 +164,18 @@ function undoArt() {
 
 function paintArt() {
   const card = cards()[S.index];
-  for (const [id, side] of [['fcFrontArt', 'front'], ['fcBackArt', 'back']]) {
-    const cv = $(id); if (!cv) continue;
-    const g = cv.getContext('2d');
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, cv.width, cv.height);
-    if (!card) continue;
-    renderBoard(cv, artData(card, side), () => paintArt());
-  }
+  const paint = () => {
+    for (const [id, side] of [['fcFrontArt', 'front'], ['fcBackArt', 'back']]) {
+      const cv = $(id); if (!cv) continue;
+      const g = cv.getContext('2d');
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, cv.width, cv.height);
+      if (!card) continue;
+      renderBoard(cv, artData(card, side), () => paintArt());
+    }
+  };
+  const layers = card ? [...(card.frontLayers || []), ...(card.backLayers || [])] : [];
+  bakeWhenFontsReady(fontsUsedInLayers(layers), paint);
 }
 
 export function addStroke(side, points, opts = {}) {
@@ -279,10 +284,14 @@ function render(immediate = false) {
 
 export function flipCard() {
   if (!S.rec || !cards().length || S.flipping) return;
+  const from = document.activeElement;
+  const wasEditing = from === $('fcFront') || from === $('fcBack');
   S.flipping = true;
   S.side = S.side === 'front' ? 'back' : 'front';
   $('fcFlip').classList.toggle('back', S.side === 'back');
   $('fcSideTag').textContent = S.side === 'back' ? 'Back' : 'Front';
+  const vis = S.side === 'back' ? $('fcBack') : $('fcFront');
+  if (wasEditing && vis && !app.readOnly) vis.focus();
   const done = () => { S.flipping = false; $('fcFlip').removeEventListener('transitionend', done); };
   $('fcFlip').addEventListener('transitionend', done);
   setTimeout(done, 500);
