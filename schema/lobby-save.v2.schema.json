@@ -135,7 +135,19 @@
           "type": "boolean"
         },
         "snap": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Legacy mirror of settings.build.grid (app 0.7.8 keeps both in sync)."
+        },
+        "build": {
+          "type": "object",
+          "description": "Build-mode snapping (app 0.7.8, additive). Missing object is filled on load.",
+          "properties": {
+            "grid": { "type": "boolean" },
+            "gridSize": { "type": "number", "minimum": 0.01, "description": "Grid cell size in meters (default 0.25)." },
+            "rotateStep": { "type": "number", "minimum": 0, "description": "Yaw snap increment in degrees (default 15)." },
+            "surface": { "type": "boolean" },
+            "surfaceThreshold": { "type": "number", "minimum": 0, "description": "Max distance in meters for wall/edge snap (default 0.15)." }
+          }
         },
         "lighting": {
           "type": "object",

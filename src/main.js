@@ -20,7 +20,7 @@ import { initFlashcards, openFlashcards, closeFlashcards, flashcardsState, flipC
 import { initTypewriter, openTypewriter, closeTypewriter, typewriterState, typewriterApi, isTypewriter, onTypewriterKey, updateTypewriter, isTypewriterBusy } from './ui/typewriter.js';
 import { initSearch, openSearch, closeSearch, searchState, updateOffscreenArrow, findObjects, teleportTo, faceObject } from './ui/search.js';
 import { initBuild, enterBuild, exitBuild, updateBuild, buildKey, buildApi, renderPanel, selectIds, focus as buildFocus } from './ui/build.js';
-import { importImageFile } from './ui/assets.js';
+import { initImageDrop, placeImageFiles, imageDropApi } from './ui/imageDrop.js';
 import * as S from './saveio.js';
 import { runMigrations } from './save/migrations/index.js';
 import { SCHEMA_VERSION, APP_VERSION } from './save/schema.js';
@@ -323,37 +323,15 @@ window.addEventListener('wheel', (e) => {
 
 // ---------- images: picker, drag-drop, paste ----------
 function pickImageFile() { $('fileImage').value = ''; $('fileImage').click(); }
-$('fileImage').addEventListener('change', async (e) => { for (const f of e.target.files) await importAndPlace(f); });
-export async function importAndPlace(file) {
-  if (app.readOnly) { toast('Read-only save'); return null; }
-  try {
-    const { asset, reused } = await importImageFile(file);
-    if (app.mode === 'board') addAssetToBoard(asset);
-    else I.newImageCard(asset);
-    markDirty('image-import');
-    toast(reused ? `"${asset.name}" is already stored; reused it (saved once)` : `Imported ${asset.name}: ${asset.width}×${asset.height}, ${fmtBytes(asset.size)} (${asset.mime})`);
-    return asset;
-  } catch (err) { toast('Image import failed: ' + err.message, { kind: 'err' }); return null; }
+$('fileImage').addEventListener('change', async (e) => {
+  const pose = app.mode === 'board' ? null : I.landingFromCrosshair();
+  for (const f of e.target.files) await importAndPlace(f, pose);
+});
+export async function importAndPlace(file, pose = null) {
+  const recs = await placeImageFiles([file], pose);
+  return recs[0]?.asset || null;
 }
-let dragDepth = 0;
-window.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files')) { dragDepth++; show('dropZone', true); } });
-window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) show('dropZone', false); });
-window.addEventListener('dragover', (e) => { e.preventDefault(); });
-window.addEventListener('drop', async (e) => {
-  e.preventDefault(); dragDepth = 0; show('dropZone', false);
-  const files = [...(e.dataTransfer?.files || [])];
-  for (const f of files) {
-    if (f.type.startsWith('image/')) await importAndPlace(f);
-    else if (f.name.endsWith('.json')) await S.importText(await f.text(), f.name).catch(() => {});
-  }
-});
-window.addEventListener('paste', async (e) => {
-  if (app.mode === 'paper' || ['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return;
-  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
-  if (!files.length) return;
-  e.preventDefault();
-  for (const f of files) await importAndPlace(f);
-});
+initImageDrop();
 
 // ---------- top bar ----------
 $('btnSearch').onclick = () => openSearch();
@@ -381,7 +359,8 @@ function applySettingsUI() {
   $('setInvert').checked = !!s.invertY;
   $('setFov').value = s.fov; $('setFovVal').textContent = s.fov + '°';
   $('setQuality').value = s.quality; $('setPreset').value = s.lighting.preset; $('setShadows').checked = !!s.lighting.shadows;
-  $('setFps').checked = !!s.showFps; $('setSnap').checked = !!s.snap;
+  $('setFps').checked = !!s.showFps; $('setSnap').checked = !!(s.build?.grid ?? s.snap);
+  if ($('setSurfaceSnap')) $('setSurfaceSnap').checked = s.build?.surface !== false;
   const perf = s.performance || (s.performance = { culling: true, maxLights: null, pixelRatioCap: 1.5, adaptiveRes: true });
   $('setCulling').checked = perf.culling !== false;
   $('setMaxLights').value = perf.maxLights == null ? '' : String(perf.maxLights);
@@ -408,7 +387,8 @@ $('setMaxLights').onchange = () => setS((s) => {
 });
 $('setPixelCap').oninput = () => setS((s) => { s.performance = s.performance || {}; s.performance.pixelRatioCap = +$('setPixelCap').value; resize(); });
 $('setAdaptive').onchange = () => setS((s) => { s.performance = s.performance || {}; s.performance.adaptiveRes = $('setAdaptive').checked; resize(); });
-$('setSnap').onchange = () => setS((s) => (s.snap = $('setSnap').checked));
+$('setSnap').onchange = () => setS((s) => { s.build = s.build || {}; s.build.grid = $('setSnap').checked; s.snap = s.build.grid; if (app.mode === 'build') app.ui?.syncSnapUi?.(); });
+if ($('setSurfaceSnap')) $('setSurfaceSnap').onchange = () => setS((s) => { s.build = s.build || {}; s.build.surface = $('setSurfaceSnap').checked; if (app.mode === 'build') app.ui?.syncSnapUi?.(); });
 $('setAmbient').oninput = () => { const r = app.doc.rooms.find((x) => x.id === app.currentRoomId); if (r) { r.ambient.level = +$('setAmbient').value; markDirty('room'); } };
 $('setAmbientColor').oninput = () => { const r = app.doc.rooms.find((x) => x.id === app.currentRoomId); if (r) { r.ambient.color = $('setAmbientColor').value; markDirty('room'); } };
 $('btnFullscreen').onclick = async () => {
@@ -598,6 +578,7 @@ window.__lobby = {
   setPreset(p) { app.doc.settings.lighting.preset = p; markDirty('settings'); },
   setQuality(q) { app.doc.settings.quality = q; setQuality(q); resize(); markDirty('settings'); requestRender(); },
   enterBuild, exitBuild, build: buildApi,
+  imageDrop: imageDropApi,
   screenPos(id) { const rec = recOf(id); const v = new THREE.Vector3(); rec.local.getCenter(v); rec.root.localToWorld(v); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight, z: v.z }; },
   frames(n = 60) { setForceRender(true); requestRender(); return new Promise((res) => { const ts = []; let last = performance.now(); const f = () => { const now = performance.now(); ts.push(now - last); last = now; if (ts.length >= n) { ts.shift(); setForceRender(false); const ps = perfSamples.slice(-ts.length); res({ updateMs: ps.reduce((a, b) => a + b.updateMs, 0) / ps.length, avgMs: ts.reduce((a, b) => a + b, 0) / ts.length, maxMs: Math.max(...ts), drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, renderCount: perfState().renderCount }); } else requestAnimationFrame(f); }; requestAnimationFrame(f); }); },
   parseLength,

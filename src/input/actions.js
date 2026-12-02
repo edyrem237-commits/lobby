@@ -35,6 +35,8 @@ export const ACTIONS = [
   { id: 'rotate', label: 'Rotate 15° (Shift = other way)', group: 'Build mode', kind: 'press', ctx: ['build'], def: ['KeyR', null], anyShift: true },
   { id: 'focus', label: 'Focus selection', group: 'Build mode', kind: 'press', ctx: ['build'], def: ['KeyF', null] },
   { id: 'selectAll', label: 'Select all furniture in room', group: 'Build mode', kind: 'press', ctx: ['build'], def: ['Ctrl+KeyA', null] },
+  { id: 'snapGrid', label: 'Toggle grid snap', group: 'Build mode', kind: 'press', ctx: ['build'], def: ['KeyG', null] },
+  { id: 'snapSurface', label: 'Toggle surface snap', group: 'Build mode', kind: 'press', ctx: ['build'], def: ['KeyU', null] },
   { id: 'undo', label: 'Undo', group: 'App', kind: 'press', ctx: ['walk', 'build', 'board'], def: ['Ctrl+KeyZ', null] },
   { id: 'redo', label: 'Redo', group: 'App', kind: 'press', ctx: ['walk', 'build', 'board'], def: ['Ctrl+Shift+KeyZ', 'Ctrl+KeyY'] },
   // whiteboard editor

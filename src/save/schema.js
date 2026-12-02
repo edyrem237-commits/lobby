@@ -5,7 +5,7 @@
 import { defaultKeybinds } from '../input/actions.js';
 
 export const SCHEMA_VERSION = 2;
-export const APP_VERSION = '0.7.7';
+export const APP_VERSION = '0.7.8';
 export const SIZE_WARN_BYTES = 25 * 1024 * 1024;
 
 export const OBJECT_TYPES = ['paper', 'image', 'whiteboard', 'pinboard', 'furniture', 'flashcards'];
@@ -26,6 +26,8 @@ export function defaultSettings() {
     quality: 'medium', // low | medium | high | auto
     showFps: false,
     snap: true,
+    // Build-mode snapping (app 0.7.8, additive). `snap` is kept as a mirror of build.grid for older saves.
+    build: { grid: true, gridSize: 0.25, rotateStep: 15, surface: true, surfaceThreshold: 0.15 },
     lighting: { preset: 'evening', shadows: false },
     // Performance (app 0.6.0, additive). Missing fields get these defaults on load.
     performance: { culling: true, maxLights: null, pixelRatioCap: 1.5, adaptiveRes: true },
@@ -129,6 +131,7 @@ export function normalizeRoom(r) {
 export function normalizeDoc(doc) {
   const now = new Date().toISOString();
   const hadKeybinds = !!(doc.settings && doc.settings.keybinds);
+  const hadBuild = !!(doc.settings && doc.settings.build);
   fill(doc, {
     schemaVersion: SCHEMA_VERSION,
     appVersion: APP_VERSION,
@@ -147,6 +150,10 @@ export function normalizeDoc(doc) {
   for (const [k, v] of Object.entries(kb.binds)) if (!Array.isArray(v)) kb.binds[k] = [null, null];
   // 0.2.0 saves kept stimKey / crouchCtrl on settings.movement. Those actions are gone;
   // the fields stay in the file untouched and are not copied into keybinds.
+  // Older saves only had settings.snap (boolean, 5 cm). Copy that onto build.grid
+  // when settings.build was missing so we do not turn snap back on for them.
+  if (!hadBuild && doc.settings.snap === false) doc.settings.build.grid = false;
+  doc.settings.snap = !!doc.settings.build.grid;
   doc.rooms.forEach(normalizeRoom);
   doc.objects.forEach(normalizeObject);
   doc.links = doc.links.filter((l) => l && l.from && l.to);
