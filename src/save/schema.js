@@ -5,7 +5,7 @@
 import { defaultKeybinds } from '../input/actions.js';
 
 export const SCHEMA_VERSION = 2;
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.8.1';
 export const SIZE_WARN_BYTES = 25 * 1024 * 1024;
 
 export const OBJECT_TYPES = ['paper', 'image', 'whiteboard', 'pinboard', 'furniture', 'flashcards'];

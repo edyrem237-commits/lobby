@@ -8,10 +8,13 @@ import { storeTransform } from '../world/objects.js';
 import { rebuildRoom, rebuildColliders, captureRoomsSnapshot } from '../world/world.js';
 import { invalidatePortals } from '../world/culling.js';
 import {
-  roomAt, roomBounds, sharedWall, oppositeWall, offsetFromWorld, wallCenter,
-  makeRoomId, defaultLayout, MIN_ROOM, WALL_T,
-  makeOpeningId, openingSpan, spansOverlap, openingOverlapsExisting, findNeighborAt, alongOnShare,
+  roomAt, roomBounds, oppositeWall, offsetFromWorld, wallCenter,
+  makeRoomId, defaultLayout, MIN_ROOM, WALL_T, wallFixed,
+  makeOpeningId, openingSpan, openingOverlapsExisting, sharedWalls, neighborsOnWall, allNeighbors,
 } from '../world/rooms.js';
+import {
+  fitOpening, findMates, MIN_WINDOW, snapshotLinks, reconcileOpenings, pinOpeningsToWorld, listConnections,
+} from '../world/adjacency.js';
 import { pushRoomsOp } from './worldHistory.js';
 import { buildSettings } from './snap.js';
 import { parseLength, nowISO } from '../util.js';
@@ -130,17 +133,40 @@ function nextRoomName() {
   return `Room ${n}`;
 }
 
+/** Re-resolve every connection of the rooms in `ids` after a move / resize, rebuild what changed, tell the user. */
+function relinkAfterChange(ids, links) {
+  const res = reconcileOpenings(app.doc.rooms, ids, links);
+  for (const rid of res.touched) {
+    const r = app.doc.rooms.find((x) => x.id === rid);
+    if (r) rebuildRoom(r);
+  }
+  const bits = [];
+  if (res.added.length) bits.push(`${res.added.length} doorway/window${res.added.length > 1 ? 's' : ''} re-linked`);
+  if (res.removed.length) bits.push(`${res.removed.length} stale mate${res.removed.length > 1 ? 's' : ''} removed`);
+  if (res.orphaned) bits.push(`${res.orphaned} opening${res.orphaned > 1 ? 's' : ''} no longer face a room`);
+  if (bits.length) toast(bits.join(', '));
+  return res;
+}
+
 export function resizeRoom(id, patch = {}) {
   const room = app.doc.rooms.find((r) => r.id === id);
   if (!room) return null;
   return withUndo('resize room', () => {
     const L = room.layout;
+    const before = { ...L };
+    const links = snapshotLinks(app.doc.rooms, [room.id]);
     if (patch.width != null) L.width = Math.max(MIN_ROOM, +patch.width);
     if (patch.depth != null) L.depth = Math.max(MIN_ROOM, +patch.depth);
     if (patch.height != null) L.height = Math.max(2.2, +patch.height);
     if (patch.x != null) L.x = +patch.x;
     if (patch.z != null) L.z = +patch.z;
+    const resized = Math.abs(L.width - before.width) > 1e-6 || Math.abs(L.depth - before.depth) > 1e-6;
+    // Offsets are measured from each wall's centre, which shifts when an edge is dragged: keep
+    // every opening where it is in the world, then re-resolve which neighbour each one faces.
+    const dropped = resized ? pinOpeningsToWorld(room, before) : 0;
     rebuildRoom(room);
+    relinkAfterChange([room.id], links);
+    if (dropped) toast(`${dropped} opening${dropped > 1 ? 's' : ''} no longer fit the resized wall and ${dropped > 1 ? 'were' : 'was'} removed`);
     rebuildHandles();
     return room;
   });
@@ -150,7 +176,10 @@ export function moveRoom(id, dx, dz) {
   const room = app.doc.rooms.find((r) => r.id === id);
   if (!room) return null;
   return withUndo('move room', () => {
+    const links = snapshotLinks(app.doc.rooms, [room.id]);
     applyMove(room, dx, dz);
+    rebuildRoom(room);
+    relinkAfterChange([room.id], links);
     return room;
   });
 }
@@ -191,19 +220,18 @@ export function deleteRoom(id) {
         if (rec) rec.obj.roomId = nearest.id;
       }
     }
-    // Drop only the openings on a neighbour that actually faced this room's shared segment
-    // (a hallway may have several doors on the same wall to other rooms).
-    for (const other of remain) {
-      const share = sharedWall(room, other);
-      if (!share) continue;
-      const keep = (list) => (list || []).filter((o) => {
-        if (o.wall !== share.wallB) return true;
-        return !alongOnShare(share, wallCenter(other, o.wall) + (o.offset || 0));
-      });
-      other.layout.doors = keep(other.layout.doors);
-      other.layout.windows = keep(other.layout.windows);
-      rebuildRoom(other);
+    // Remove only this room's own mates: for each of its doors / windows, the facing opening
+    // in whichever neighbour sits behind it. Other openings on those neighbours stay.
+    const touched = new Set();
+    for (const plural of ['doors', 'windows']) {
+      for (const o of room.layout[plural] || []) {
+        for (const m of findMates(room, o, plural, remain)) {
+          m.room.layout[plural] = (m.room.layout[plural] || []).filter((x) => x !== m.opening);
+          touched.add(m.room.id);
+        }
+      }
     }
+    for (const rid of touched) { const r = remain.find((x) => x.id === rid); if (r) rebuildRoom(r); }
     app.doc.rooms = remain;
     const rr = app.roomRuntime.get(room.id);
     if (rr) {
@@ -219,67 +247,55 @@ export function deleteRoom(id) {
   });
 }
 
-function resolveShared({ aId, bId, wall, worldAlong }) {
-  const a = app.doc.rooms.find((r) => r.id === aId);
-  if (!a) return null;
-  const rooms = app.doc.rooms;
-  if (bId) {
-    const other = rooms.find((r) => r.id === bId);
-    const share = other ? sharedWall(a, other) : null;
-    if (!other || !share) return null;
-    if (wall && share.wallA !== wall) return null;
-    return { a, other, share };
-  }
-  if (wall && Number.isFinite(worldAlong)) {
-    const hit = findNeighborAt(a, wall, worldAlong, rooms);
-    if (hit) return { a, other: hit.other, share: hit.share };
-  }
-  if (wall) {
-    // Fall back to the unique neighbour on that wall, if there is only one.
-    const hits = [];
-    for (const r of rooms) {
-      if (r.id === a.id) continue;
-      const s = sharedWall(a, r);
-      if (s && s.wallA === wall) hits.push({ other: r, share: s });
-    }
-    if (hits.length === 1) return { a, other: hits[0].other, share: hits[0].share };
-  }
-  return null;
-}
-
 export function addDoorway({ aId, bId, wall, width = 1.2, height = 2.3, worldAlong } = {}) {
-  const resolved = resolveShared({ aId, bId, wall, worldAlong });
-  if (!resolved) { toast('Doorways snap to a wall shared with another room'); return null; }
-  const { a, other, share } = resolved;
-  const w = Math.min(width, Math.max(0, share.overlap - 0.2));
-  if (w < 0.7) { toast('The shared wall is too short for a doorway'); return null; }
-  const mid = (share.start + share.end) / 2;
-  const along = Number.isFinite(worldAlong)
-    ? Math.min(share.end - w / 2, Math.max(share.start + w / 2, worldAlong))
-    : mid;
-  const da = { wall: share.wallA, offset: offsetFromWorld(a, share.wallA, along), width: w, height };
-  const db = { wall: share.wallB, offset: offsetFromWorld(other, share.wallB, along), width: w, height };
+  const a = app.doc.rooms.find((r) => r.id === aId);
+  if (!a) { toast('Doorways snap to a wall shared with another room'); return null; }
+  const rooms = app.doc.rooms;
+  let w = wall;
+  let only = null;
+  if (bId) {
+    only = rooms.find((r) => r.id === bId) || null;
+    if (!only) { toast('Doorways snap to a wall shared with another room'); return null; }
+    if (!w) w = sharedWalls(a, only)[0]?.wallA;
+  }
+  if (!w) { toast('Click a wall to place a doorway'); return null; }
+  // The room behind the exact span (a wall can border several rooms, each over its own segment).
+  const fit = fitOpening(a, w, worldAlong, width, rooms, { only });
+  if (!fit.ok) { toast(fit.reason); return null; }
+  const { other, share, along } = fit;
+  const da = { wall: share.wallA, offset: offsetFromWorld(a, share.wallA, along), width: fit.width, height };
+  const db = { wall: share.wallB, offset: offsetFromWorld(other, share.wallB, along), width: fit.width, height };
   a.layout.doors = Array.isArray(a.layout.doors) ? a.layout.doors : [];
   other.layout.doors = Array.isArray(other.layout.doors) ? other.layout.doors : [];
   if (openingOverlapsExisting(a, da, a.layout.doors) || openingOverlapsExisting(other, db, other.layout.doors)) {
     toast('That doorway overlaps an existing opening');
     return null;
   }
-  return withUndo('add doorway', () => {
+  const out = withUndo('add doorway', () => {
     const pairId = makeOpeningId('dor');
     da.id = pairId; db.id = pairId;
     a.layout.doors.push(da);
     other.layout.doors.push(db);
     rebuildRoom(a); rebuildRoom(other);
-    return { a: da, b: db, aId: a.id, bId: other.id, id: pairId };
+    return { a: da, b: db, aId: a.id, bId: other.id, id: pairId, clamped: fit.clamped, along };
   });
+  if (out) toast(fit.clamped ? `Doorway moved to fit the wall shared with ${other.name}` : `Doorway to ${other.name}`);
+  return out;
 }
 
 export function addWindow({ roomId, wall, offset = 0, width = 1.2, height = 1.2, sill = 0.9, mate = true, worldAlong } = {}) {
   const room = app.doc.rooms.find((r) => r.id === roomId);
   if (!room || !wall) { toast('Click a wall to place a window'); return null; }
-  const along = Number.isFinite(worldAlong) ? worldAlong : wallCenter(room, wall) + offset;
-  const win = { wall, offset: offsetFromWorld(room, wall, along), width, height, sill };
+  let along = Number.isFinite(worldAlong) ? worldAlong : wallCenter(room, wall) + offset;
+  let w = width;
+  // A window with a room behind it is a pair: it must sit wholly inside that one neighbour's
+  // segment, so it is clamped like a doorway. A window with no room behind it is exterior.
+  let hit = null;
+  if (mate) {
+    const fit = fitOpening(room, wall, along, width, app.doc.rooms, { minWidth: MIN_WINDOW, inset: 0.05 });
+    if (fit.ok) { hit = fit; along = fit.along; w = fit.width; }
+  }
+  const win = { wall, offset: offsetFromWorld(room, wall, along), width: w, height, sill };
   room.layout.windows = Array.isArray(room.layout.windows) ? room.layout.windows : [];
   if (openingOverlapsExisting(room, win, room.layout.windows)) {
     toast('That window overlaps an existing opening');
@@ -290,23 +306,20 @@ export function addWindow({ roomId, wall, offset = 0, width = 1.2, height = 1.2,
     win.id = pairId;
     room.layout.windows.push(win);
     rebuildRoom(room);
-    if (mate) {
-      const hit = findNeighborAt(room, wall, along, app.doc.rooms);
-      if (hit) {
-        const mateWin = {
-          id: pairId,
-          wall: hit.share.wallB,
-          offset: offsetFromWorld(hit.other, hit.share.wallB, along),
-          width, height, sill,
-        };
-        hit.other.layout.windows = Array.isArray(hit.other.layout.windows) ? hit.other.layout.windows : [];
-        if (!openingOverlapsExisting(hit.other, mateWin, hit.other.layout.windows)) {
-          hit.other.layout.windows.push(mateWin);
-          rebuildRoom(hit.other);
-        }
+    if (hit) {
+      const mateWin = {
+        id: pairId,
+        wall: hit.share.wallB,
+        offset: offsetFromWorld(hit.other, hit.share.wallB, along),
+        width: w, height, sill,
+      };
+      hit.other.layout.windows = Array.isArray(hit.other.layout.windows) ? hit.other.layout.windows : [];
+      if (!openingOverlapsExisting(hit.other, mateWin, hit.other.layout.windows)) {
+        hit.other.layout.windows.push(mateWin);
+        rebuildRoom(hit.other);
       }
     }
-    return { window: win, roomId: room.id, id: pairId };
+    return { window: win, roomId: room.id, id: pairId, mateRoomId: hit?.other.id || null, clamped: !!hit?.clamped };
   });
 }
 
@@ -326,17 +339,10 @@ function findOpening(room, list, { id, wall, offset }) {
 }
 
 function removeMateOpening(room, opening, plural) {
-  const along = wallCenter(room, opening.wall) + (opening.offset || 0);
-  const hit = findNeighborAt(room, opening.wall, along, app.doc.rooms);
-  if (!hit) return;
-  const before = (hit.other.layout[plural] || []).length;
-  hit.other.layout[plural] = (hit.other.layout[plural] || []).filter((o) => {
-    if (opening.id && o.id === opening.id) return false;
-    if (o.wall !== hit.share.wallB) return true;
-    return !alongOnShare(hit.share, wallCenter(hit.other, o.wall) + (o.offset || 0))
-      || !spansOverlap(openingSpan(room, opening), openingSpan(hit.other, o));
-  });
-  if (hit.other.layout[plural].length !== before) rebuildRoom(hit.other);
+  for (const m of findMates(room, opening, plural, app.doc.rooms)) {
+    m.room.layout[plural] = (m.room.layout[plural] || []).filter((o) => o !== m.opening);
+    rebuildRoom(m.room);
+  }
 }
 
 export function removeDoorway({ roomId, id, wall, offset } = {}) {
@@ -485,6 +491,43 @@ export function disposeRoomBuild() {
 }
 
 // ---------- plan view ----------
+// Doorways (green) and windows (blue) are drawn as flat bars across the wall so the plan shows
+// every connection, including several doorways on one wall into different rooms.
+function clearPlanMarks() {
+  if (!S.marks) return;
+  app.scene.remove(S.marks);
+  S.marks.traverse((m) => { m.geometry?.dispose?.(); m.material?.dispose?.(); });
+  S.marks = null; S.marksSig = null;
+}
+
+function syncPlanMarks() {
+  if (!S.plan || !app.doc) { clearPlanMarks(); return; }
+  const sig = JSON.stringify(app.doc.rooms.map((r) => [r.id, r.layout.x, r.layout.z, r.layout.width, r.layout.depth,
+    (r.layout.doors || []).map((d) => [d.wall, d.offset, d.width]), (r.layout.windows || []).map((d) => [d.wall, d.offset, d.width])]));
+  if (sig === S.marksSig && S.marks) return;
+  clearPlanMarks();
+  S.marksSig = sig;
+  const g = new THREE.Group();
+  g.name = 'planMarks';
+  const mats = { doors: new THREE.MeshBasicMaterial({ color: 0x34d399 }), windows: new THREE.MeshBasicMaterial({ color: 0x60a5fa }) };
+  for (const r of app.doc.rooms) {
+    for (const kind of ['doors', 'windows']) {
+      for (const o of r.layout[kind] || []) {
+        const sp = openingSpan(r, o);
+        const fixed = wallFixed(r, o.wall);
+        const ns = o.wall === 'north' || o.wall === 'south';
+        const thick = kind === 'doors' ? 0.34 : 0.2;
+        const m = new THREE.Mesh(new THREE.BoxGeometry(ns ? sp.width : thick, 0.04, ns ? thick : sp.width), mats[kind]);
+        m.position.set(ns ? sp.mid : fixed, kind === 'doors' ? 0.09 : 0.08, ns ? fixed : sp.mid);
+        g.add(m);
+      }
+    }
+  }
+  app.scene.add(g);
+  S.marks = g;
+  requestRender();
+}
+
 export function enterPlanView() {
   if (S.plan) return;
   const controls = S.hooks.getControls?.();
@@ -515,6 +558,7 @@ export function enterPlanView() {
     controls.update();
   }
   S.labels?.classList.remove('hidden');
+  syncPlanMarks();
   updatePlanLabels();
   requestRender();
 }
@@ -536,6 +580,7 @@ export function exitPlanView() {
     }
   }
   S.plan = false;
+  clearPlanMarks();
   app._planView = false;
   S.planCam = null;
   S.saved = null;
@@ -580,6 +625,7 @@ function planFitSize() {
 
 export function updatePlanLabels() {
   if (!S.plan || !S.labels) return;
+  syncPlanMarks();
   const cam = app.camera;
   const w = window.innerWidth, h = window.innerHeight;
   const ndc = new THREE.Vector3();
@@ -845,13 +891,15 @@ export function renderRoomBuilder(p, room) {
   const windows = room.layout.windows || [];
   if (doors.length || windows.length) p.appendChild(el('h4', { textContent: 'Openings' }));
   for (const d of doors) {
-    const lab = `${d.wall} door · ${Number(d.width || 0).toFixed(1)} m`;
+    const mates = findMates(room, d, 'doors', app.doc.rooms);
+    const lab = `${d.wall} door · ${Number(d.width || 0).toFixed(1)} m${mates.length ? ' → ' + mates.map((m) => m.room.name).join(', ') : ' (no room behind)'}`;
     const rowEl = el('div', { className: 'row openingRow' });
     rowEl.append(el('span', { className: 'small', textContent: lab }), btn('Delete', () => removeDoorway({ roomId: room.id, id: d.id, wall: d.wall, offset: d.offset }), 'danger'));
     p.appendChild(rowEl);
   }
   for (const w of windows) {
-    const lab = `${w.wall} window · ${Number(w.width || 0).toFixed(1)} m`;
+    const wm = findMates(room, w, 'windows', app.doc.rooms);
+    const lab = `${w.wall} window · ${Number(w.width || 0).toFixed(1)} m${wm.length ? ' → ' + wm.map((m) => m.room.name).join(', ') : ''}`;
     const rowEl = el('div', { className: 'row openingRow' });
     rowEl.append(el('span', { className: 'small', textContent: lab }), btn('Delete', () => removeWindow({ roomId: room.id, id: w.id, wall: w.wall, offset: w.offset }), 'danger'));
     p.appendChild(rowEl);
@@ -906,6 +954,30 @@ export const roomBuildApi = {
   selected: () => S.selectedId,
   plan: () => S.plan,
   list: () => app.doc.rooms.map((r) => ({ id: r.id, name: r.name, layout: { ...r.layout } })),
+  /** Every neighbour on every wall of a room, each with its own shared segment (world coordinates). */
+  neighbors: (id) => {
+    const room = app.doc.rooms.find((r) => r.id === id);
+    if (!room) return [];
+    return allNeighbors(room, app.doc.rooms).map((n) => ({
+      wall: n.wall, otherId: n.other.id, other: n.other.name, wallB: n.share.wallB, start: n.start, end: n.end,
+    }));
+  },
+  /** Door graph: each doorway with the room (and offset in that room) it connects to. */
+  connections: (kind = 'doors') => listConnections(app.doc.rooms, kind),
+  /** Doorway / window portals the culling pass uses: every room behind each one (`otherIds`). */
+  portals: () => {
+    const out = [];
+    for (const rr of app.roomRuntime.values()) for (const p of rr.portals || []) {
+      out.push({ roomId: p.roomId, wall: p.wall, kind: p.kind, width: p.width, along: (p.wall === 'north' || p.wall === 'south') ? p.center[0] : p.center[2], otherId: p.otherId, otherIds: (p.otherIds || []).slice() });
+    }
+    return out;
+  },
+  /** Client pixel of a world point through the active camera (tests click real pixels with this). */
+  screenPoint: (x, y, z) => {
+    const v = new THREE.Vector3(x, y, z).project(app.camera);
+    const r = app.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + (v.x * 0.5 + 0.5) * r.width, y: r.top + (-v.y * 0.5 + 0.5) * r.height };
+  },
 };
 
 export { updatePlanLabels as tickPlanLabels };

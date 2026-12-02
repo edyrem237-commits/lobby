@@ -6,20 +6,18 @@ import { lambert, floorTexture } from './materials.js';
 
 export const WALL_T = 0.1; // each room's wall thickness (adjacent rooms are back to back)
 export const MIN_ROOM = 1.5;
-const SHARE_EPS = 0.08;
 
-export function roomBounds(L) {
-  return {
-    minX: L.x - L.width / 2,
-    maxX: L.x + L.width / 2,
-    minZ: L.z - L.depth / 2,
-    maxZ: L.z + L.depth / 2,
-  };
-}
-
-export function oppositeWall(wall) {
-  return { north: 'south', south: 'north', east: 'west', west: 'east' }[wall];
-}
+// Adjacency geometry (shared walls, neighbours per wall, opening mates) lives in adjacency.js.
+import {
+  roomBounds, oppositeWall, wallCenter, offsetFromWorld, sharedWall, sharedWalls, neighborsOnWall,
+  allNeighbors, neighborAtPoint, findNeighborAt, neighborsOverlappingSpan, alongOnShare, makeOpeningId,
+  openingSpan, spansOverlap, openingOverlapsExisting,
+} from './adjacency.js';
+export {
+  roomBounds, oppositeWall, wallCenter, offsetFromWorld, sharedWall, sharedWalls, neighborsOnWall,
+  allNeighbors, neighborAtPoint, findNeighborAt, neighborsOverlappingSpan, alongOnShare, makeOpeningId,
+  openingSpan, spansOverlap, openingOverlapsExisting,
+};
 
 export function makeRoomId() {
   return 'room_' + Math.random().toString(36).slice(2, 10);
@@ -36,31 +34,6 @@ export function defaultLayout({ x = 0, z = 0, width = 5, depth = 5, height = 3 }
   };
 }
 
-/** If two rooms share a wall (back-to-back, overlapping along the wall), return the join, else null. */
-export function sharedWall(a, b) {
-  const A = roomBounds(a.layout), B = roomBounds(b.layout);
-  const xOverlap = Math.min(A.maxX, B.maxX) - Math.max(A.minX, B.minX);
-  const zOverlap = Math.min(A.maxZ, B.maxZ) - Math.max(A.minZ, B.minZ);
-  if (Math.abs(A.maxX - B.minX) <= SHARE_EPS && zOverlap > 0.4) {
-    return { wallA: 'east', wallB: 'west', axis: 'z', pos: (A.maxX + B.minX) / 2, start: Math.max(A.minZ, B.minZ), end: Math.min(A.maxZ, B.maxZ), overlap: zOverlap };
-  }
-  if (Math.abs(A.minX - B.maxX) <= SHARE_EPS && zOverlap > 0.4) {
-    return { wallA: 'west', wallB: 'east', axis: 'z', pos: (A.minX + B.maxX) / 2, start: Math.max(A.minZ, B.minZ), end: Math.min(A.maxZ, B.maxZ), overlap: zOverlap };
-  }
-  if (Math.abs(A.maxZ - B.minZ) <= SHARE_EPS && xOverlap > 0.4) {
-    return { wallA: 'south', wallB: 'north', axis: 'x', pos: (A.maxZ + B.minZ) / 2, start: Math.max(A.minX, B.minX), end: Math.min(A.maxX, B.maxX), overlap: xOverlap };
-  }
-  if (Math.abs(A.minZ - B.maxZ) <= SHARE_EPS && xOverlap > 0.4) {
-    return { wallA: 'north', wallB: 'south', axis: 'x', pos: (A.minZ + B.maxZ) / 2, start: Math.max(A.minX, B.minX), end: Math.min(A.maxX, B.maxX), overlap: xOverlap };
-  }
-  return null;
-}
-
-export function wallCenter(room, wall) {
-  const L = room.layout;
-  return (wall === 'north' || wall === 'south') ? L.x : L.z;
-}
-
 export function wallFixed(room, wall) {
   const b = roomBounds(room.layout);
   if (wall === 'north') return b.minZ;
@@ -68,48 +41,6 @@ export function wallFixed(room, wall) {
   if (wall === 'west') return b.minX;
   return b.maxX;
 }
-
-/** Offset (from this room's wall center) that places an opening at a world coordinate along the wall. */
-export function offsetFromWorld(room, wall, worldAlong) {
-  return worldAlong - wallCenter(room, wall);
-}
-
-export function makeOpeningId(kind = 'dor') {
-  return kind + '_' + Math.random().toString(36).slice(2, 10);
-}
-
-/** World-space interval of a door or window along its wall axis. */
-export function openingSpan(room, opening) {
-  const mid = wallCenter(room, opening.wall) + (Number(opening.offset) || 0);
-  const half = (Number(opening.width) || 1.2) / 2;
-  return { wall: opening.wall, mid, s: mid - half, e: mid + half, width: Number(opening.width) || 1.2 };
-}
-
-export function spansOverlap(a, b, gap = 0.08) {
-  return a.wall === b.wall && a.s < b.e - gap && b.s < a.e - gap;
-}
-
-export function openingOverlapsExisting(room, candidate, list) {
-  const span = openingSpan(room, candidate);
-  return (list || []).some((o) => o !== candidate && spansOverlap(span, openingSpan(room, o)));
-}
-
-/** Neighbour whose shared wall contains this world-along coordinate (for hallways with many rooms on one side). */
-export function findNeighborAt(room, wall, worldAlong, rooms) {
-  for (const other of rooms || []) {
-    if (other.id === room.id) continue;
-    const share = sharedWall(room, other);
-    if (!share || share.wallA !== wall) continue;
-    if (worldAlong < share.start - 0.05 || worldAlong > share.end + 0.05) continue;
-    return { other, share };
-  }
-  return null;
-}
-
-export function alongOnShare(share, worldAlong, margin = 0.05) {
-  return !!share && worldAlong >= share.start - margin && worldAlong <= share.end + margin;
-}
-
 
 /** Returns { group, colliders, surfaces, walls, ceilings, portals } */
 export function buildRoom(room) {

@@ -2735,7 +2735,7 @@ await test('profiler overlay, quality presets, and continuous benchmark toggle',
 
   const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
   assert(exported.schemaVersion === 2, 'schema stays 2');
-  assert(exported.appVersion === '0.8.0', 'appVersion 0.8.0, got ' + exported.appVersion);
+  assert(exported.appVersion === '0.8.1', 'appVersion 0.8.1, got ' + exported.appVersion);
   assert(exported.settings.performance.qualityPreset === 'medium', 'preset persisted in export');
   assert(validateV2(exported), 'export validates: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
 
@@ -3046,6 +3046,396 @@ await test('deleting the lobby ceiling light removes its floor glow and pool lig
   noErrors(p, 'lamp delete');
   await p.context().close();
   return `floor glow + pool light cleared, undo restores; shots/light-before.png, shots/light-after.png`;
+});
+
+
+// ---------------------------------------------------------------------------------------------
+// v0.8.1: a wall can border several rooms. Doorways connect to the room behind their exact span.
+// ---------------------------------------------------------------------------------------------
+const MN_YAW = { N: 0, S: Math.PI, E: -Math.PI / 2, W: Math.PI / 2 };
+async function mnWalk(p, from, dir, label, expectRoomId, boundary) {
+  const r = await L(p, ({ from, yaw }) => {
+    window.__lobby.setPlayer(from[0], from[1], yaw, 0);
+    window.__lobby.syncView();
+    const end = window.__lobby.walk(['KeyW'], 2.4);
+    return { end, room: window.__lobby.state().room };
+  }, { from, yaw: MN_YAW[dir] });
+  const pos = (dir === 'N' || dir === 'S') ? r.end.z : r.end.x;
+  const past = (dir === 'S' || dir === 'E') ? pos > boundary + 0.3 : pos < boundary - 0.3;
+  assert(past, `${label}: walked through the doorway (end ${JSON.stringify(r.end)}, boundary ${boundary})`);
+  assert(r.room === expectRoomId, `${label}: ended in ${expectRoomId}, got ${r.room}`);
+}
+async function mnBlocked(p, from, dir, label, expectRoomId, boundary) {
+  const r = await L(p, ({ from, yaw }) => {
+    window.__lobby.setPlayer(from[0], from[1], yaw, 0);
+    window.__lobby.syncView();
+    const end = window.__lobby.walk(['KeyW'], 2.4);
+    return { end, room: window.__lobby.state().room };
+  }, { from, yaw: MN_YAW[dir] });
+  const pos = (dir === 'N' || dir === 'S') ? r.end.z : r.end.x;
+  const stayed = (dir === 'S' || dir === 'E') ? pos < boundary : pos > boundary;
+  assert(stayed && r.room === expectRoomId, `${label}: the solid wall stops you (end ${JSON.stringify(r.end)})`);
+}
+const mnDoors = (p) => L(p, () => window.__lobby.rooms.connections('doors'));
+const mnSimple = (cons) => cons.map((c) => `${c.room}.${c.wall}@${c.along.toFixed(2)}->${c.mateRoom}.${c.mateWall}@${(c.mateAlong ?? NaN).toFixed(2)}`).sort();
+const mnCount = (p, name, wall, kind = 'doors') => L(p, ({ name, wall, kind }) => (window.__lobby.doc().rooms.find((r) => r.name === name).layout[kind] || []).filter((d) => d.wall === wall).length, { name, wall, kind });
+const mnRoom = (p, name) => L(p, (name) => window.__lobby.doc().rooms.find((r) => r.name === name)?.id, name);
+async function mnDropDefaults(p) {
+  await L(p, () => { for (const id of ['room_lobby', 'room_studio', 'room_archive']) window.__lobby.rooms.remove(id); window.__lobby.clearWorldHistory(); });
+}
+const mnClean = (p) => p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+const mnToast = (p) => p.evaluate(() => document.getElementById('toasts')?.innerText || '');
+
+await test('multi-neighbor: one wall with 2 rooms behind it + a 3rd on another wall; each mate lands in its own room', async () => {
+  const p = await newPage('test&fresh');
+  await L(p, () => window.__lobby.enterBuild());
+  const ids = await L(p, () => {
+    const R = window.__lobby.rooms;
+    const hub = R.create({ x: 0, z: 60, width: 16, depth: 8, height: 3, name: 'Hub' });
+    const b = R.create({ x: -4, z: 67, width: 8, depth: 6, height: 3, name: 'RoomB' });
+    const c = R.create({ x: 4, z: 67, width: 8, depth: 6, height: 3, name: 'RoomC' });
+    const d = R.create({ x: 11, z: 60, width: 6, depth: 8, height: 3, name: 'RoomD' });
+    return { hub: hub.id, b: b.id, c: c.id, d: d.id };
+  });
+  await mnDropDefaults(p);
+  // Every neighbour is listed with its OWN segment of the shared wall.
+  const nb = await L(p, (id) => window.__lobby.rooms.neighbors(id), ids.hub);
+  const south = nb.filter((n) => n.wall === 'south').sort((x, y) => x.start - y.start);
+  assert(south.length === 2 && south[0].otherId === ids.b && south[1].otherId === ids.c, 'two neighbours on the south wall: ' + JSON.stringify(south));
+  assert(near(south[0].start, -8) && near(south[0].end, 0) && near(south[1].start, 0) && near(south[1].end, 8), 'each neighbour has its own segment: ' + JSON.stringify(south));
+  const east = nb.filter((n) => n.wall === 'east');
+  assert(east.length === 1 && east[0].otherId === ids.d, 'third neighbour on the east wall');
+
+  const placed = await L(p, ({ hub }) => {
+    const R = window.__lobby.rooms;
+    const d1 = R.addDoorway({ aId: hub, wall: 'south', worldAlong: -6 });
+    const d2 = R.addDoorway({ aId: hub, wall: 'south', worldAlong: 6 });
+    const d3 = R.addDoorway({ aId: hub, wall: 'east', worldAlong: 58 });
+    // centre is inside RoomC's segment but the 1.2 m span would poke into RoomB: it is slid into RoomC.
+    const d4 = R.addDoorway({ aId: hub, wall: 'south', worldAlong: 0.2 });
+    // exterior-style window (no mate) on the same wall must survive neighbour deletion later
+    const w1 = R.addWindow({ roomId: hub, wall: 'south', worldAlong: 3.5, mate: false });
+    const noRoom = R.addDoorway({ aId: hub, wall: 'north', worldAlong: 0 });
+    const toastNoRoom = document.getElementById('toasts')?.innerText || '';
+    const ambiguous = R.addDoorway({ aId: hub, wall: 'south' }); // no position on a wall with 2 neighbours
+    const toastAmb = document.getElementById('toasts')?.innerText || '';
+    return { d1: !!d1, d2: !!d2, d3: !!d3, d4: d4 && { clamped: d4.clamped, along: d4.along, bId: d4.bId }, w1: !!w1, noRoom, toastNoRoom, ambiguous, toastAmb };
+  }, ids);
+  assert(placed.d1 && placed.d2 && placed.d3, 'three doorways placed: ' + JSON.stringify(placed));
+  assert(placed.d4 && placed.d4.clamped === true && placed.d4.bId === ids.c && near(placed.d4.along, 0.7), 'boundary doorway is clamped into the one room behind its centre: ' + JSON.stringify(placed.d4));
+  assert(placed.noRoom == null && /shared with another room/i.test(placed.toastNoRoom), 'no room behind the north wall is rejected with a message: ' + placed.toastNoRoom);
+  assert(placed.ambiguous == null && /several rooms/i.test(placed.toastAmb), 'a position-less click on a 2-neighbour wall is rejected, not guessed: ' + placed.toastAmb);
+
+  // each mate landed in the correct room, at that room's own offset
+  assert(await mnCount(p, 'RoomB', 'north') === 1, 'RoomB has exactly one north mate');
+  assert(await mnCount(p, 'RoomC', 'north') === 2, 'RoomC has two north mates (6 and 0.7)');
+  assert(await mnCount(p, 'RoomD', 'west') === 1, 'RoomD has its west mate');
+  assert(await mnCount(p, 'Hub', 'south') === 3 && await mnCount(p, 'Hub', 'east') === 1, 'Hub keeps 3 south + 1 east');
+  const offs = await L(p, () => {
+    const g = (n, wall) => window.__lobby.doc().rooms.find((r) => r.name === n).layout.doors.filter((d) => d.wall === wall).map((d) => +d.offset.toFixed(3)).sort((a, b) => a - b);
+    return { hubS: g('Hub', 'south'), b: g('RoomB', 'north'), c: g('RoomC', 'north'), d: g('RoomD', 'west'), hubE: g('Hub', 'east') };
+  });
+  assert(JSON.stringify(offs.hubS) === JSON.stringify([-6, 0.7, 6]), 'hub south offsets (hub centre x=0): ' + JSON.stringify(offs));
+  assert(JSON.stringify(offs.b) === JSON.stringify([-2]), 'RoomB mate offset -2 = -6 - (-4): ' + JSON.stringify(offs));
+  assert(JSON.stringify(offs.c) === JSON.stringify([-3.3, 2]), 'RoomC mate offsets 0.7-4 and 6-4: ' + JSON.stringify(offs));
+  assert(JSON.stringify(offs.d) === JSON.stringify([-2]) && JSON.stringify(offs.hubE) === JSON.stringify([-2]), 'RoomD mate offset -2: ' + JSON.stringify(offs));
+  const cons = await mnDoors(p);
+  assert(cons.length === 4 && cons.every((c) => c.mateRoomId), 'all 4 doorways have a mate: ' + JSON.stringify(cons));
+  const want = [
+    `Hub.south@-6.00->RoomB.north@-6.00`, `Hub.south@6.00->RoomC.north@6.00`, `Hub.east@58.00->RoomD.west@58.00`, `Hub.south@0.70->RoomC.north@0.70`,
+  ].sort();
+  assert(JSON.stringify(mnSimple(cons)) === JSON.stringify(want), 'connection graph: ' + JSON.stringify(mnSimple(cons)));
+
+  // walk through every doorway, and be stopped by the wall right next to it
+  await L(p, () => window.__lobby.exitBuild());
+  await mnWalk(p, [-6, 62.8], 'S', 'Hub->RoomB', ids.b, 64);
+  await mnWalk(p, [6, 62.8], 'S', 'Hub->RoomC (x=6)', ids.c, 64);
+  await mnWalk(p, [0.7, 62.8], 'S', 'Hub->RoomC (clamped door)', ids.c, 64);
+  await mnWalk(p, [6.8, 58], 'E', 'Hub->RoomD', ids.d, 8);
+  await mnBlocked(p, [-3, 62.8], 'S', 'no door at x=-3', ids.hub, 64);
+  await mnBlocked(p, [6.8, 61.5], 'E', 'no door at z=61.5', ids.hub, 8);
+  // and back again through the same openings
+  await mnWalk(p, [-6, 65.2], 'N', 'RoomB->Hub', ids.hub, 64);
+  await mnWalk(p, [9.2, 58], 'W', 'RoomD->Hub', ids.hub, 8);
+
+  // portals: each doorway sees exactly the room behind it
+  const hubId = ids.hub;
+  const portals2 = await L(p, () => window.__lobby.rooms.portals().filter((q) => q.kind === 'door'));
+  const pf = (wall, along) => portals2.find((q) => q.roomId === hubId && q.wall === wall && Math.abs(q.along - along) < 0.05);
+  assert(JSON.stringify(pf('south', -6)?.otherIds) === JSON.stringify([ids.b]), 'portal at -6 faces only RoomB: ' + JSON.stringify(portals2));
+  assert(JSON.stringify(pf('south', 6)?.otherIds) === JSON.stringify([ids.c]) && JSON.stringify(pf('south', 0.7)?.otherIds) === JSON.stringify([ids.c]), 'portals at 6 and 0.7 face only RoomC');
+  assert(JSON.stringify(pf('east', 58)?.otherIds) === JSON.stringify([ids.d]), 'east portal faces RoomD');
+
+  // plan view screenshot
+  await L(p, () => window.__lobby.enterBuild());
+  await L(p, () => { window.__lobby.rooms.select(null); window.__lobby.rooms.enterPlan(); });
+  await p.waitForTimeout(500);
+  await mnClean(p);
+  await p.screenshot({ path: path.join(SHOTS, 'room-multi-neighbor.png') });
+  await L(p, () => window.__lobby.rooms.exitPlan());
+
+  // undo / redo: each doorway (and its mate) goes and comes back
+  const before = mnSimple(await mnDoors(p));
+  const undoSteps = await L(p, () => {
+    const out = [];
+    for (let i = 0; i < 5; i++) { window.__lobby.worldUndo(); out.push(window.__lobby.rooms.connections('doors').length); }
+    return out;
+  });
+  assert(JSON.stringify(undoSteps) === JSON.stringify([4, 3, 2, 1, 0]), 'undo peels the window, then doorways one by one: ' + JSON.stringify(undoSteps));
+  assert(await mnCount(p, 'RoomB', 'north') === 0 && await mnCount(p, 'RoomC', 'north') === 0 && await mnCount(p, 'RoomD', 'west') === 0, 'undo removed every mate');
+  await L(p, () => { for (let i = 0; i < 5; i++) window.__lobby.worldRedo(); });
+  assert(JSON.stringify(mnSimple(await mnDoors(p))) === JSON.stringify(before), 'redo restored every connection: ' + JSON.stringify(mnSimple(await mnDoors(p))));
+
+  // save / reload keeps every connection
+  const text = await L(p, () => window.__lobby.exportText());
+  const parsed = JSON.parse(text);
+  assert(validateV2(parsed), 'schema v2 still validates: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+  await L(p, (t) => window.__lobby.importText(t), text);
+  await p.waitForFunction(() => window.__lobby?.ready === true, null, { timeout: 60000 });
+  assert(JSON.stringify(mnSimple(await mnDoors(p))) === JSON.stringify(before), 'reload kept every connection');
+  await L(p, () => window.__lobby.exitBuild());
+  await mnWalk(p, [6, 62.8], 'S', 'after reload Hub->RoomC', ids.c, 64);
+
+  // deleting RoomC removes ONLY its two mated doors (and the unrelated window stays); undo restores all
+  await L(p, () => window.__lobby.enterBuild());
+  await L(p, (id) => window.__lobby.rooms.remove(id), ids.c);
+  assert(await mnCount(p, 'Hub', 'south') === 1, 'Hub keeps only the RoomB door on its south wall');
+  assert(await mnCount(p, 'Hub', 'south', 'windows') === 1, 'the unmated window on the same segment survives');
+  assert(await mnCount(p, 'Hub', 'east') === 1 && await mnCount(p, 'RoomB', 'north') === 1 && await mnCount(p, 'RoomD', 'west') === 1, 'other neighbours keep their doors');
+  await L(p, () => window.__lobby.worldUndo());
+  assert(JSON.stringify(mnSimple(await mnDoors(p))) === JSON.stringify(before), 'undo of the delete restored RoomC and both mates');
+  noErrors(p, 'multi-neighbor');
+  await p.context().close();
+  return '4 doors into 3 rooms (2 on one wall), mates + offsets, walk-through, portals, undo/redo, reload, delete one neighbour, shots/room-multi-neighbor.png';
+});
+
+await test('multi-neighbor via real clicks: doorway tool picks the room behind the clicked span, from either side of the wall', async () => {
+  const p = await newPage('test&fresh');
+  await L(p, () => window.__lobby.enterBuild());
+  const ids = await L(p, () => {
+    const R = window.__lobby.rooms;
+    const hub = R.create({ x: 0, z: 60, width: 16, depth: 8, height: 3, name: 'Hub' });
+    const b = R.create({ x: -4, z: 67, width: 8, depth: 6, height: 3, name: 'RoomB' });
+    const c = R.create({ x: 4, z: 67, width: 8, depth: 6, height: 3, name: 'RoomC' });
+    for (const id of ['room_lobby', 'room_studio', 'room_archive']) R.remove(id);
+    window.__lobby.clearWorldHistory();
+    R.enterPlan();
+    return { hub: hub.id, b: b.id, c: c.id };
+  });
+  await p.waitForTimeout(400);
+  const click = async (x, z) => {
+    await L(p, () => window.__lobby.rooms.setTool('door'));
+    const pt = await L(p, ([x, z]) => window.__lobby.rooms.screenPoint(x, 3, z), [x, z]);
+    await p.mouse.click(pt.x, pt.y);
+    await p.waitForTimeout(120);
+  };
+  // 1) hub side (wall z=63.95), over RoomB
+  await click(-6, 63.95);
+  // 2) neighbour side (RoomC's own north wall z=64.05), over RoomC
+  await click(5, 64.05);
+  let cons = mnSimple(await mnDoors(p));
+  assert(cons.includes('Hub.south@-6.00->RoomB.north@-6.00'), 'hub-side click connects Hub<->RoomB: ' + JSON.stringify(cons));
+  assert(cons.some((c) => /^RoomC\.north@5\.00->Hub\.south@5\.00$/.test(c) || /^Hub\.south@5\.00->RoomC\.north@5\.00$/.test(c)), 'neighbour-side click connects RoomC<->Hub at the click: ' + JSON.stringify(cons));
+  // 3) a click straddling the B|C boundary (x=-0.2: centre in RoomB): one door, slid wholly into RoomB
+  await click(-0.2, 63.95);
+  cons = await mnDoors(p);
+  const strad = cons.find((c) => Math.abs(c.along - -0.7) < 0.02);
+  assert(strad && (strad.room === 'RoomB' || strad.mateRoom === 'RoomB') && strad.mateRoomId, 'boundary click slid into RoomB and has a mate there: ' + JSON.stringify(cons));
+  assert(await mnCount(p, 'RoomC', 'north') === 1 && await mnCount(p, 'RoomB', 'north') === 2, 'the boundary door went into RoomB only (RoomC still has just its own)');
+  // 4) click on a wall with nobody behind it
+  const n0 = (await mnDoors(p)).length;
+  await click(0, 56.05);
+  assert((await mnDoors(p)).length === n0, 'clicking the outer wall (no room behind) adds nothing');
+  assert(cons.length === 3 && cons.every((c) => c.mateRoomId), 'three doorways, each mated: ' + JSON.stringify(cons));
+  noErrors(p, 'multi-neighbor clicks');
+  await p.context().close();
+  return 'doorway tool from both sides of the wall and across a segment boundary';
+});
+
+await test('multi-neighbor portals: a hand-edited opening straddling two rooms sees BOTH (culling, otherIds)', async () => {
+  const p = await newPage('test&fresh');
+  await L(p, () => window.__lobby.enterBuild());
+  const ids = await L(p, () => {
+    const R = window.__lobby.rooms;
+    const hub = R.create({ x: 0, z: 60, width: 16, depth: 8, height: 3, name: 'Hub' });
+    const b = R.create({ x: -4, z: 67, width: 8, depth: 6, height: 3, name: 'RoomB' });
+    const c = R.create({ x: 4, z: 67, width: 8, depth: 6, height: 3, name: 'RoomC' });
+    for (const id of ['room_lobby', 'room_studio', 'room_archive']) R.remove(id);
+    window.__lobby.clearWorldHistory();
+    return { hub: hub.id, b: b.id, c: c.id };
+  });
+  // a hand-edited save: one 2 m opening centred on the B|C boundary (the tools never create this)
+  const doc = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  doc.rooms.find((r) => r.id === ids.hub).layout.doors.push({ id: 'dor_hand', wall: 'south', offset: 0, width: 2, height: 2.3 });
+  await L(p, (t) => window.__lobby.importText(t), JSON.stringify(doc));
+  await p.waitForFunction(() => window.__lobby?.ready === true, null, { timeout: 60000 });
+  await L(p, () => window.__lobby.exitBuild());
+  await L(p, () => { window.__lobby.setPerf({ culling: true }); window.__lobby.setPlayer(0, 57, Math.PI, 0); window.__lobby.syncView(); });
+  const r = await L(p, () => ({ vis: [...window.__lobby.visibleRooms()], portals: window.__lobby.rooms.portals().filter((q) => q.wall === 'south' && q.kind === 'door') }));
+  assert(r.portals.length === 1 && r.portals[0].otherIds.length === 2 && r.portals[0].otherIds.includes(ids.b) && r.portals[0].otherIds.includes(ids.c), 'straddling portal lists both neighbours: ' + JSON.stringify(r.portals));
+  assert(r.vis.includes(ids.b) && r.vis.includes(ids.c), 'looking through it you see both rooms: ' + JSON.stringify(r.vis));
+  noErrors(p, 'portals');
+  await p.context().close();
+  return 'portal.otherIds = [RoomB, RoomC]; both rooms stay visible through it';
+});
+
+await test('L-shaped arrangement: ring of 4 rooms, doors by pair, diagonal rooms stay unconnected; move + resize re-resolve; undo/redo; reload', async () => {
+  const p = await newPage('test&fresh');
+  await L(p, () => window.__lobby.enterBuild());
+  const ids = await L(p, () => {
+    const R = window.__lobby.rooms;
+    const mk = (n, x, z) => R.create({ x, z, width: 8, depth: 8, height: 3, name: n }).id;
+    const o = { r1: mk('R1', 0, 100), r2: mk('R2', 8, 100), r3: mk('R3', 8, 108), r4: mk('R4', 0, 108) };
+    for (const id of ['room_lobby', 'room_studio', 'room_archive']) R.remove(id);
+    window.__lobby.clearWorldHistory();
+    return o;
+  });
+  const nbs = await L(p, (id) => window.__lobby.rooms.neighbors(id).map((n) => `${n.wall}:${n.other}`).sort(), ids.r1);
+  assert(JSON.stringify(nbs) === JSON.stringify(['east:R2', 'south:R4']), 'R1 touches R2 and R4 only (R3 is diagonal): ' + JSON.stringify(nbs));
+  const made = await L(p, (ids) => {
+    const R = window.__lobby.rooms;
+    const diag = R.addDoorway({ aId: ids.r1, bId: ids.r3 });
+    return {
+      diag, a: !!R.addDoorway({ aId: ids.r1, wall: 'east', worldAlong: 100 }), b: !!R.addDoorway({ aId: ids.r2, wall: 'south', worldAlong: 8 }),
+      c: !!R.addDoorway({ aId: ids.r3, wall: 'west', worldAlong: 108 }), d: !!R.addDoorway({ aId: ids.r4, wall: 'north', worldAlong: 0 }),
+    };
+  }, ids);
+  assert(made.diag == null && made.a && made.b && made.c && made.d, 'ring doors placed, diagonal refused: ' + JSON.stringify(made));
+  const ring = mnSimple(await mnDoors(p));
+  assert(ring.length === 4, 'four connections: ' + JSON.stringify(ring));
+  const has = (list, a, b) => list.some((s) => s.startsWith(a) && s.includes('->' + b));
+  assert(has(ring, 'R1.east', 'R2.west') && has(ring, 'R2.south', 'R3.north') && has(ring, 'R3.west', 'R4.east') && has(ring, 'R1.south', 'R4.north'), 'ring wiring: ' + JSON.stringify(ring));
+  await L(p, () => window.__lobby.exitBuild());
+  await mnWalk(p, [3.2, 100], 'E', 'R1->R2', ids.r2, 4);
+  await mnWalk(p, [8, 103.2], 'S', 'R2->R3', ids.r3, 104);
+  await mnWalk(p, [4.8, 108], 'W', 'R3->R4', ids.r4, 4);
+  await mnWalk(p, [0, 104.8], 'N', 'R4->R1', ids.r1, 104);
+  await L(p, () => window.__lobby.enterBuild());
+
+  // MOVE R2 two metres east: its R1 link breaks (R1's mate removed), its R3 link is re-resolved at the new x
+  await L(p, ({ r2 }) => window.__lobby.rooms.move(r2, 2, 0), ids);
+  assert(await mnCount(p, 'R1', 'east') === 0, 'R1 lost its stale east mate when R2 moved away');
+  assert(await mnCount(p, 'R2', 'west') === 1, 'R2 keeps its own west opening (now exterior)');
+  const moved = mnSimple(await mnDoors(p));
+  assert(moved.some((s) => s.startsWith('R2.south@10.00') && s.includes('->R3.north@10.00')), 'R2 south door moved with R2 (x=10) and R3 got a fresh mate at x=10: ' + JSON.stringify(moved));
+  assert(!moved.some((s) => s.includes('R1.east') && s.includes('R2')), 'no R1<->R2 link remains: ' + JSON.stringify(moved));
+  assert(await mnCount(p, 'R3', 'north') === 1, 'R3 has exactly one north door (the old one at x=8 is gone)');
+  await L(p, () => window.__lobby.exitBuild());
+  await mnWalk(p, [10, 103.2], 'S', 'moved R2->R3 at x=10', ids.r3, 104);
+  await mnBlocked(p, [8, 103.2], 'S', 'old doorway position is now wall', ids.r2, 104);
+  await L(p, () => window.__lobby.enterBuild());
+  await L(p, () => window.__lobby.worldUndo());
+  assert(JSON.stringify(mnSimple(await mnDoors(p))) === JSON.stringify(ring), 'undo of the move restored the original ring');
+  await L(p, () => window.__lobby.worldRedo());
+  assert(await mnCount(p, 'R1', 'east') === 0, 'redo re-applies the move');
+  await L(p, () => window.__lobby.worldUndo());
+
+  // RESIZE R3 narrower (x 6..10): R4 no longer touches R3, but R2 still faces its doorway at x=8
+  await L(p, ({ r3 }) => window.__lobby.rooms.resize(r3, { width: 4 }), ids);
+  assert(await mnCount(p, 'R4', 'east') === 0, 'R4 lost its mate when R3 pulled away');
+  assert(await mnCount(p, 'R3', 'west') === 1, 'R3 keeps its own west opening');
+  const resized = mnSimple(await mnDoors(p));
+  assert(resized.some((s) => s.includes('R2.south@8.00') && s.includes('->R3.north@8.00')), 'R2<->R3 doorway stayed put in the world (pinned) and still mates: ' + JSON.stringify(resized));
+  await L(p, () => window.__lobby.worldUndo());
+  assert(JSON.stringify(mnSimple(await mnDoors(p))) === JSON.stringify(ring), 'undo of the resize restored the ring');
+
+  // reload keeps the ring
+  const text = await L(p, () => window.__lobby.exportText());
+  await L(p, (t) => window.__lobby.importText(t), text);
+  await p.waitForFunction(() => window.__lobby?.ready === true, null, { timeout: 60000 });
+  assert(JSON.stringify(mnSimple(await mnDoors(p))) === JSON.stringify(ring), 'reload kept the ring');
+  noErrors(p, 'L-shape');
+  await p.context().close();
+  return 'ring of 4, diagonal refused, move + resize re-resolve, undo/redo, reload';
+});
+
+await test('partial overlaps: gap = no door, boundary = slid into one room, short segment = rejected; move re-resolves', async () => {
+  const p = await newPage('test&fresh');
+  await L(p, () => window.__lobby.enterBuild());
+  const ids = await L(p, () => {
+    const R = window.__lobby.rooms;
+    const a = R.create({ x: 0, z: 140, width: 10, depth: 6, height: 3, name: 'RoomA' }).id;
+    const b = R.create({ x: -5, z: 146, width: 8, depth: 6, height: 3, name: 'RoomB' }).id;      // x -9..-1 : overlaps A's south wall on [-5,-1]
+    const c = R.create({ x: 5.5, z: 146, width: 7, depth: 6, height: 3, name: 'RoomC' }).id;     // x 2..9  : overlaps on [2,5]
+    const f = R.create({ x: 6.9, z: 134, width: 5, depth: 6, height: 3, name: 'RoomF' }).id;     // north of A, overlap [4.4,5] = 0.6
+    for (const id of ['room_lobby', 'room_studio', 'room_archive']) R.remove(id);
+    window.__lobby.clearWorldHistory();
+    return { a, b, c, f };
+  });
+  const segs = await L(p, (id) => window.__lobby.rooms.neighbors(id).filter((n) => n.wall === 'south').map((n) => [n.other, +n.start.toFixed(2), +n.end.toFixed(2)]).sort((x, y) => x[1] - y[1]), ids.a);
+  assert(JSON.stringify(segs) === JSON.stringify([['RoomB', -5, -1], ['RoomC', 2, 5]]), 'partial segments with a gap between them: ' + JSON.stringify(segs));
+  const r = await L(p, ({ a }) => {
+    const R = window.__lobby.rooms;
+    const T = () => document.getElementById('toasts')?.innerText || '';
+    const x = {};
+    x.a = R.addDoorway({ aId: a, wall: 'south', worldAlong: -3 });
+    x.gap = R.addDoorway({ aId: a, wall: 'south', worldAlong: 0.5 }); x.gapToast = T();
+    x.c = R.addDoorway({ aId: a, wall: 'south', worldAlong: 4.9 });
+    x.d = R.addDoorway({ aId: a, wall: 'south', worldAlong: -1.05 });
+    document.getElementById('toasts').innerHTML = '';
+    x.short = R.addDoorway({ aId: a, wall: 'north', worldAlong: 4.7 }); x.shortToast = T();
+    return { a: !!x.a, gap: x.gap, gapToast: x.gapToast, c: x.c && { cl: x.c.clamped, al: x.c.along }, d: x.d && { cl: x.d.clamped, al: x.d.along }, short: x.short, shortToast: x.shortToast };
+  }, ids);
+  assert(r.a, 'door into RoomB at -3');
+  assert(r.gap == null && /no room behind/i.test(r.gapToast), 'the gap between B and C has no room behind: ' + r.gapToast);
+  assert(r.c && r.c.cl && near(r.c.al, 4.3), 'door requested at 4.9 is slid to 4.3 so it stays inside RoomC\'s [2,5] segment: ' + JSON.stringify(r.c));
+  assert(r.d && r.d.cl && near(r.d.al, -1.7), 'door requested at -1.05 is slid to -1.7 inside RoomB\'s [-5,-1] segment: ' + JSON.stringify(r.d));
+  assert(r.short == null && /too short/i.test(r.shortToast), 'a 0.6 m shared segment is too short for a doorway: ' + r.shortToast);
+  const offs = await L(p, () => {
+    const g = (n) => window.__lobby.doc().rooms.find((r) => r.name === n).layout.doors.map((d) => [d.wall, +d.offset.toFixed(2)]).sort((x, y) => x[1] - y[1]);
+    return { b: g('RoomB'), c: g('RoomC'), a: g('RoomA') };
+  });
+  assert(JSON.stringify(offs.b) === JSON.stringify([['north', 2], ['north', 3.3]]), 'RoomB offsets (-3+5, -1.7+5): ' + JSON.stringify(offs.b));
+  assert(JSON.stringify(offs.c) === JSON.stringify([['north', -1.2]]), 'RoomC offset 4.3-5.5: ' + JSON.stringify(offs.c));
+  const cons = mnSimple(await mnDoors(p));
+  assert(cons.length === 3 && cons.every((s) => !s.includes('NaN')), 'three mated doorways: ' + JSON.stringify(cons));
+  await L(p, () => window.__lobby.exitBuild());
+  await mnWalk(p, [-3, 142.2], 'S', 'A->B (x=-3)', ids.b, 143);
+  await mnWalk(p, [-1.7, 142.2], 'S', 'A->B (clamped x=-1.7)', ids.b, 143);
+  await mnWalk(p, [4.3, 142.2], 'S', 'A->C (clamped x=4.3)', ids.c, 143);
+  await mnBlocked(p, [0.5, 142.2], 'S', 'gap between B and C is solid', ids.a, 143);
+  await mnWalk(p, [-3, 143.8], 'N', 'B->A', ids.a, 143);
+  await L(p, () => window.__lobby.enterBuild());
+
+  // move RoomC 1.5 m west: its doorway rides with it (x=2.8) and A gets a new mate there; A's old mate at 4.3 is removed
+  await L(p, ({ c }) => window.__lobby.rooms.move(c, -1.5, 0), ids);
+  const moved = mnSimple(await mnDoors(p));
+  assert(moved.some((s) => s.includes('RoomC.north@2.80') && s.includes('->RoomA.south@2.80')) || moved.some((s) => s.includes('RoomA.south@2.80') && s.includes('->RoomC.north@2.80')), 'door re-resolved at x=2.8: ' + JSON.stringify(moved));
+  assert(!moved.some((s) => s.includes('4.30')), 'the stale mate at 4.3 is gone: ' + JSON.stringify(moved));
+  assert(await mnCount(p, 'RoomA', 'south') === 3, 'RoomA south: -3, -1.7 and the re-linked 2.8');
+  await L(p, () => window.__lobby.exitBuild());
+  await mnWalk(p, [2.8, 142.2], 'S', 'A->C after move', ids.c, 143);
+  await L(p, () => window.__lobby.enterBuild());
+
+  // resize RoomB narrower (x -8..-2): doors keep their world position when they still fit, drop when off the wall
+  await L(p, ({ b }) => window.__lobby.rooms.resize(b, { width: 6 }), ids);
+  const rs = mnSimple(await mnDoors(p));
+  assert(await mnCount(p, 'RoomB', 'north') === 1, 'RoomB keeps the one door that still fits its shorter wall: ' + JSON.stringify(rs));
+  assert(await mnCount(p, 'RoomA', 'south') === 2, 'the mate of the dropped RoomB door is removed from RoomA too: ' + JSON.stringify(rs));
+  assert(rs.length === 2 && rs.some((s) => s.includes('RoomA.south@-3.00->RoomB.north@-3.00')), 'the kept door stayed at x=-3 in the world and still mates: ' + JSON.stringify(rs));
+  await L(p, () => window.__lobby.worldUndo()); await L(p, () => window.__lobby.worldUndo());
+  assert(JSON.stringify(mnSimple(await mnDoors(p))) === JSON.stringify(cons), 'two undos restore the original three connections: ' + JSON.stringify(mnSimple(await mnDoors(p))));
+  noErrors(p, 'partial overlap');
+  await p.context().close();
+  return 'gap rejected, boundary clamped, short segment rejected, move/resize re-resolve, undo';
+});
+
+await test('default rooms (legacy mate ids): deleting Studio removes only its own Lobby door; moving Studio re-links', async () => {
+  const p = await newPage('test&fresh');
+  await L(p, () => window.__lobby.enterBuild());
+  const base = await L(p, () => ({ lobby: window.__lobby.doc().rooms.find((r) => r.id === 'room_lobby').layout.doors.map((d) => d.wall + '@' + d.offset), ids: window.__lobby.doc().rooms.find((r) => r.id === 'room_lobby').layout.doors.map((d) => d.id) }));
+  assert(base.lobby.length === 2 && new Set(base.ids).size === 2, 'Lobby ships with 2 doors (east, north)');
+  await L(p, () => window.__lobby.rooms.move('room_studio', 0, 2));
+  const mv = await L(p, () => window.__lobby.rooms.connections('doors').map((c) => `${c.room}.${c.wall}@${c.along}->${c.mateRoom}`));
+  assert(mv.some((s) => /Studio\.west@2->Lobby/.test(s) || /Lobby\.east@2->Studio/.test(s)), 'Studio door moved with Studio and Lobby got a mate at z=2: ' + JSON.stringify(mv));
+  assert(await mnCount(p, 'Lobby', 'east') === 1, 'Lobby has a single east door again (old one at z=0 removed)');
+  await L(p, () => window.__lobby.rooms.remove('room_studio'));
+  assert(await mnCount(p, 'Lobby', 'east') === 0 && await mnCount(p, 'Lobby', 'north') === 1, 'deleting Studio removes only its east door; the north door to the Archive stays');
+  await L(p, () => window.__lobby.worldUndo());
+  assert(await mnCount(p, 'Lobby', 'east') === 1, 'undo brings the Studio door back');
+  noErrors(p, 'legacy');
+  await p.context().close();
+  return 'legacy doors without shared ids still mate by geometry';
 });
 
 

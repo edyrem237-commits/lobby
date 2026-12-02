@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { app } from '../state.js';
 import { roomAt } from './rooms.js';
+import { neighborsOverlappingSpan } from './adjacency.js';
 
 let highlightIdsFn = () => [];
 export function setHighlightIdsFn(fn) { highlightIdsFn = fn; }
@@ -19,14 +20,29 @@ let portalsLinked = false;
 
 export function invalidatePortals() { portalsLinked = false; }
 
-/** Attach each doorway to the room on the other side (a point just outside the opening). */
+/**
+ * Attach each doorway / window to EVERY room behind its span. A wall can border several neighbours,
+ * so a portal keeps `otherIds` (all rooms whose shared segment overlaps the opening, best first);
+ * `otherId` stays the best one. If no segment matches (rooms with a gap), probe just outside the opening.
+ */
 export function linkPortals() {
   const rooms = app.doc?.rooms || [];
+  const byId = new Map(rooms.map((r) => [r.id, r]));
   for (const rr of app.roomRuntime.values()) {
     for (const p of (rr.portals || [])) {
-      _out.set(p.center[0] + p.normal[0] * 0.35, 0.2, p.center[2] + p.normal[2] * 0.35);
-      const other = roomAt(rooms, _out.x, _out.z);
-      p.otherId = other && other.id !== p.roomId ? other.id : null;
+      const room = byId.get(p.roomId);
+      const ids = [];
+      if (room) {
+        const along = (p.wall === 'north' || p.wall === 'south') ? p.center[0] : p.center[2];
+        for (const n of neighborsOverlappingSpan(room, p.wall, along - p.width / 2, along + p.width / 2, rooms)) ids.push(n.other.id);
+      }
+      if (!ids.length) {
+        _out.set(p.center[0] + p.normal[0] * 0.35, 0.2, p.center[2] + p.normal[2] * 0.35);
+        const other = roomAt(rooms, _out.x, _out.z);
+        if (other && other.id !== p.roomId) ids.push(other.id);
+      }
+      p.otherIds = ids;
+      p.otherId = ids[0] || null;
     }
   }
   portalsLinked = true; app._portalsDirty = false;
@@ -84,8 +100,11 @@ export function computeVisibleRooms(camera = app.camera) {
     for (const p of (rr.portals || [])) {
       if (!p.otherId || seenPortal.has(p)) continue;
       seenPortal.add(p);
-      if (vis.has(p.otherId)) continue;
-      if (portalVisible(p, camera)) { vis.add(p.otherId); queue.push(p.otherId); }
+      const targets = p.otherIds || [p.otherId];
+      if (targets.every((t) => vis.has(t))) continue;
+      if (portalVisible(p, camera)) {
+        for (const t of targets) if (!vis.has(t)) { vis.add(t); queue.push(t); }
+      }
     }
   }
   return vis;
