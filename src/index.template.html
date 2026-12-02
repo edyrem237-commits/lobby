@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lobby</title>
+<link rel="icon" href="data:,">
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="view" tabindex="0"></canvas>
+
+  <header id="topbar">
+    <div class="tb-left"><span class="logo">▣ Lobby</span><span id="roomName" title="Current room">Lobby</span></div>
+    <div class="tb-mid">
+      <button id="btnSearch" title="Find objects (Ctrl+F)">🔍 Find <kbd>Ctrl F</kbd></button>
+      <button id="btnNewPaper" title="New paper (N)">＋ Paper</button>
+      <button id="btnNewImage" title="Import image (I)">＋ Image</button>
+      <button id="btnNewBoard" title="New freestanding whiteboard">＋ Board</button>
+      <button id="btnNewDeck" title="New flashcard deck">＋ Cards</button>
+      <button id="btnBuild" title="Build mode (B)">🛠 Build <kbd>B</kbd></button>
+    </div>
+    <div class="tb-right">
+      <span id="saveStatus" title="Autosave status">–</span>
+      <span id="saveSize" title="Size of the save file">–</span>
+      <button id="btnSave" title="Save to a file on disk (File System Access) or export">💾 Save</button>
+      <button id="btnExport" title="Download lobby-save-YYYY-MM-DD.json">Export</button>
+      <button id="btnImport" title="Load a save file">Import</button>
+      <button id="btnHelp" title="Controls (H)">?</button>
+      <button id="btnSettings" title="Settings">⚙</button>
+    </div>
+  </header>
+  <div id="readonlyBanner" class="hidden"></div>
+
+  <div id="crosshair"></div>
+  <div id="tooltip" class="hidden"></div>
+  <div id="carryHint" class="hidden">Release to drop · aim at a wall/board to pin it</div>
+  <div id="offArrow" class="hidden">➤</div>
+  <div id="fps" class="hidden"></div>
+  <div id="lockHint" class="hidden"></div>
+  <div id="startOverlay" class="overlay">
+    <div class="card start">
+      <h1>Lobby</h1>
+      <p>A walkable space for papers and ideas. <b>Click to walk.</b></p>
+      <div class="keys" id="startKeys"></div>
+      <button id="btnStart" class="primary">Click to walk</button>
+    </div>
+  </div>
+
+  <div id="help" class="overlay hidden">
+    <div class="card help">
+      <h2>Controls</h2>
+      <p class="small">Generated from your current key bindings. Change them in Settings → Controls.</p>
+      <table id="helpTable"></table>
+      <button class="close primary" data-close="help">Close</button>
+    </div>
+  </div>
+
+  <div id="settings" class="overlay hidden">
+    <div class="card settings">
+      <h2>Settings</h2>
+      <div class="tabs"><button id="tabGeneral" class="tab on" data-tab="general">General</button><button id="tabPerformance" class="tab" data-tab="performance">Performance</button><button id="tabControls" class="tab" data-tab="controls">Controls</button></div>
+      <div id="paneControls" class="pane hidden"></div>
+      <div id="panePerformance" class="pane hidden">
+      <label>Quality <select id="setQuality"><option value="low">Low (no real lights, glow only)</option><option value="medium">Medium (4 real lights)</option><option value="high">High (8 real lights)</option><option value="auto">Auto (adjusts lights from frame time)</option></select></label>
+      <label><input type="checkbox" id="setShadows"> Shadows (High/Auto, one nearby light, modest map)</label>
+      <label><input type="checkbox" id="setCulling"> Room / doorway culling</label>
+      <label>Max real lights <select id="setMaxLights"><option value="">Follow quality</option><option value="0">0</option><option value="2">2</option><option value="4">4</option><option value="6">6</option><option value="8">8</option></select></label>
+      <label>Pixel ratio cap <input type="range" id="setPixelCap" min="0.75" max="2" step="0.25"><span id="setPixelCapVal"></span></label>
+      <label><input type="checkbox" id="setAdaptive"> Adaptive resolution when FPS drops</label>
+      <label><input type="checkbox" id="setFps"> Show FPS / draw-call overlay (<kbd>F3</kbd>)</label>
+      <p class="small">Culling draws only the room you are in, plus rooms you can see through a doorway. Build mode and search highlights stay unculled. Pixel ratio is capped (default 1.5). SwiftShader / software GPUs will still look slow; these numbers are for comparing settings.</p>
+      </div>
+      <div id="paneGeneral" class="pane">
+      <label>Mouse sensitivity <input type="range" id="setSens" min="0.2" max="3" step="0.05"><span id="setSensVal"></span></label>
+      <label><input type="checkbox" id="setInvert"> Invert Y</label>
+      <label>Field of view <input type="range" id="setFov" min="55" max="105" step="1"><span id="setFovVal"></span></label>
+      <label>Time of day <select id="setPreset"><option value="day">Day</option><option value="evening">Evening</option><option value="night">Night</option></select></label>
+      <label>Room ambient (<span id="setRoomName"></span>) <input type="range" id="setAmbient" min="0" max="1.5" step="0.05"> <input type="color" id="setAmbientColor"></label>
+      <label><input type="checkbox" id="setSnap"> Build mode grid snap (5 cm)</label>
+      <div class="row">
+        <button id="btnFullscreen" title="Fullscreen with Keyboard Lock (Chromium) so Ctrl+W and similar shortcuts go to the app">Fullscreen + key lock</button>
+        <button id="btnSaveFile">Autosave to a file…</button>
+        <button id="btnRestoreBackup">Restore backup</button>
+      </div>
+      <div class="row">
+        <button id="btnStress">Load 200-paper test save</button>
+        <button id="btnResetExample">Reset to example data</button>
+      </div>
+      <p class="small" id="storageInfo"></p>
+      </div>
+      <button class="close primary" data-close="settings">Close</button>
+    </div>
+  </div>
+
+  <div id="paperEditor" class="overlay hidden">
+    <div class="paperSheet" id="paperSheet">
+      <div class="toolbar" id="paperToolbar"></div>
+      <div class="objDrawBar" id="paperDrawBar">
+        <button type="button" id="paperDraw" title="Draw on this paper">Draw</button>
+        <div id="paperDrawTools" class="drawTools hidden">
+          <button type="button" data-tool="pen" class="on" title="Pen">Pen</button>
+          <button type="button" data-tool="line" title="Straight line (Shift snaps)">Line</button>
+          <button type="button" data-tool="eraser" title="Eraser">Eraser</button>
+          <label class="small">Size <input type="range" id="paperDrawWidth" min="2" max="24" value="6"></label>
+          <button type="button" id="paperColorBtn" data-open-color title="Color wheel">Color</button>
+          <button type="button" id="paperDrawUndo" title="Undo stroke (Ctrl+Z)">↶</button>
+        </div>
+        <div id="paperColorHistory" class="cwHistory hidden" data-color-history></div>
+      </div>
+      <div class="paperPage" id="paperPage">
+        <input id="paperTitle" placeholder="Title" maxlength="120">
+        <div id="paperBody"></div>
+        <canvas id="paperArt" class="objArt"></canvas>
+      </div>
+      <div class="paperFoot"><span id="paperMeta"></span><span class="spacer"></span><button id="paperDelete" class="danger">Delete paper</button><button id="paperDone" class="primary">Done <kbd>Esc</kbd></button></div>
+    </div>
+  </div>
+
+  <div id="boardEditor" class="overlay hidden">
+    <div class="boardWrap">
+      <div class="toolbar" id="boardToolbar"></div>
+      <div class="boardMain">
+        <div id="boardView">
+          <canvas id="boardCanvas"></canvas>
+          <textarea id="boardTextEdit" class="hidden" spellcheck="false"></textarea>
+          <div id="boardZoomBar">
+            <button type="button" id="boardZoomOut" title="Zoom out">−</button>
+            <span id="boardZoomPct">100%</span>
+            <button type="button" id="boardZoomIn" title="Zoom in">+</button>
+            <button type="button" id="boardZoomFit" title="Fit / reset (0)">Fit</button>
+          </div>
+        </div>
+        <aside class="boardLayers" id="boardLayers">
+          <h3>Layers</h3>
+          <p class="small">Top of the list is in front. Click to select. Right-click for more.</p>
+          <ul id="boardLayersList"></ul>
+        </aside>
+      </div>
+      <div class="boardFoot"><span id="boardMeta"></span><span class="spacer"></span><button id="boardDone" class="primary">Done <kbd>Esc</kbd></button></div>
+    </div>
+  </div>
+  <div id="boardCtx" class="hidden"></div>
+  <div id="colorPopover" class="hidden" role="dialog" aria-label="Color picker">
+    <div class="cwStage">
+      <canvas id="cwRing" width="176" height="176"></canvas>
+      <canvas id="cwSV" width="96" height="96"></canvas>
+    </div>
+    <div class="cwRow">
+      <span id="cwPreview"></span>
+      <label class="small">Hex <input id="cwHex" spellcheck="false" maxlength="7"></label>
+    </div>
+    <div class="cwHistLabel small">Recent</div>
+    <div id="cwHistory" class="cwHistory"></div>
+  </div>
+
+
+  <div id="typewriter" class="overlay hidden" tabindex="-1">
+    <div class="twVignette" aria-hidden="true"></div>
+    <div class="twHud">
+      <div class="twHead">
+        <h3 id="twTitle">Typewriter</h3>
+        <span id="twMeta" class="small"></span>
+        <span class="spacer"></span>
+        <label class="small twSound"><input type="checkbox" id="twSound" checked> Sound</label>
+        <button id="twNew">＋ New paper</button>
+        <button id="twEject">Eject</button>
+        <button id="twDone" class="primary">Done <kbd>Esc</kbd></button>
+      </div>
+      <div id="twPick" class="twPick"></div>
+      <p id="twHint" class="small twHint"></p>
+    </div>
+  </div>
+
+
+  <div id="flashcards" class="overlay hidden" tabindex="-1">
+    <div class="fcWrap">
+      <div class="fcHead">
+        <input id="fcTitle" placeholder="Deck title" maxlength="120">
+        <span id="fcCounter">1 / 1</span>
+        <span id="fcSideTag" class="fcSideTag">Front</span>
+        <span class="spacer"></span>
+        <button id="fcShuffle" title="Shuffle the card order">Shuffle</button>
+        <button id="fcNew">+ New card</button>
+        <button id="fcDelete" class="danger">Delete card</button>
+        <button id="fcDone" class="primary">Done <kbd>Esc</kbd></button>
+      </div>
+      <div class="fcStage">
+        <button id="fcPrev" class="fcNav" type="button" aria-label="Previous card">‹</button>
+        <div class="fcCardCol">
+          <div id="fcFlip" class="fcFlip">
+            <div class="fcFace fcFront">
+              <div class="fcFaceLbl">Front</div>
+              <canvas id="fcFrontArt" class="fcArt" width="800" height="520"></canvas>
+              <textarea id="fcFront" placeholder="Front of the card"></textarea>
+            </div>
+            <div class="fcFace fcBack">
+              <div class="fcFaceLbl">Back</div>
+              <canvas id="fcBackArt" class="fcArt" width="800" height="520"></canvas>
+              <textarea id="fcBack" placeholder="Back of the card"></textarea>
+            </div>
+          </div>
+          <div id="fcEmpty" class="fcEmpty hidden">No cards in this deck yet.<br>Add one with <b>+ New card</b>.</div>
+          <div class="fcDrawBar">
+          <button type="button" id="fcDraw" title="Draw on this side of the card">Draw</button>
+          <label class="small fcDrawTools hidden" id="fcDrawTools">Size <input type="range" id="fcDrawWidth" min="2" max="24" value="6"> <button type="button" id="fcColorBtn" data-open-color title="Color wheel">Color</button> <input type="color" id="fcDrawColor" value="#b91c1c" title="Quick color"> <button type="button" id="fcDrawUndo" title="Undo last stroke">↶</button></label><div id="fcColorHistory" class="cwHistory hidden" data-color-history></div>
+        </div>
+        <button id="fcFlipBtn" type="button">Flip <kbd>Space</kbd> / <kbd>F</kbd></button>
+        </div>
+        <button id="fcNext" class="fcNav" type="button" aria-label="Next card">›</button>
+      </div>
+      <div class="fcFoot"><span id="fcMeta" class="small"></span><span class="spacer"></span><span class="small">Click the card (not the text) or press Space / F to flip · ← → change cards · Esc closes</span></div>
+    </div>
+  </div>
+
+  <div id="imageViewer" class="overlay hidden">
+    <div class="card viewer">
+      <div class="viewerStage" id="viewerStage">
+        <img id="viewerImg" alt="">
+        <canvas id="viewerArt" class="objArt"></canvas>
+      </div>
+      <div class="objDrawBar" id="viewerDrawBar">
+        <button type="button" id="viewerDraw" title="Draw on this image">Draw</button>
+        <div id="viewerDrawTools" class="drawTools hidden">
+          <button type="button" data-tool="pen" class="on" title="Pen">Pen</button>
+          <button type="button" data-tool="line" title="Straight line (Shift snaps)">Line</button>
+          <button type="button" data-tool="eraser" title="Eraser">Eraser</button>
+          <label class="small">Size <input type="range" id="viewerDrawWidth" min="2" max="24" value="6"></label>
+          <button type="button" id="viewerColorBtn" data-open-color title="Color wheel">Color</button>
+          <button type="button" id="viewerDrawUndo" title="Undo stroke (Ctrl+Z)">↶</button>
+        </div>
+        <div id="viewerColorHistory" class="cwHistory hidden" data-color-history></div>
+      </div>
+      <input id="viewerTitle" placeholder="Title">
+      <input id="viewerCaption" placeholder="Caption">
+      <div class="row"><span id="viewerMeta" class="small"></span><span class="spacer"></span><button id="viewerDone" class="primary">Done <kbd>Esc</kbd></button></div>
+    </div>
+  </div>
+
+  <div id="assetPicker" class="overlay hidden">
+    <div class="card picker"><h3>Place an image on the board</h3><div id="assetGrid"></div>
+    <div class="row"><button id="assetImportNew">Import new image…</button><span class="spacer"></span><button data-close="assetPicker">Cancel</button></div></div>
+  </div>
+
+  <div id="search" class="hidden">
+    <input id="searchInput" placeholder="Find objects by title or text… (Enter teleport · Shift+Enter highlight · Esc close)" autocomplete="off" spellcheck="false">
+    <div id="searchResults"></div>
+    <div id="searchFoot" class="small"></div>
+  </div>
+
+  <aside id="catalog" class="hidden"><h3>Catalog</h3><div id="catalogItems"></div><p class="small">Click to place at the view center.</p></aside>
+  <aside id="buildPanel" class="hidden"></aside>
+  <div id="buildHint" class="hidden">Build mode · click select · Shift-click multi · drag move · R/Shift+R rotate · Ctrl+D duplicate · Del delete · B to walk</div>
+
+  <div id="ctxMenu" class="hidden"></div>
+  <div id="renameBox" class="overlay hidden"><div class="card"><h3>Rename</h3><input id="renameInput"><div class="row"><span class="spacer"></span><button data-close="renameBox">Cancel</button><button id="renameOk" class="primary">OK</button></div></div></div>
+  <div id="toasts"></div>
+  <div id="fade"></div>
+  <div id="dropZone" class="hidden"><div>Drop images to import</div></div>
+  <input type="file" id="fileImage" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+  <input type="file" id="fileSave" accept=".json,application/json" hidden>
+</div>
+<script>/*__JS__*/</script>
+</body>
+</html>

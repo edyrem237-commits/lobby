@@ -1,0 +1,1026 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/lobby/lobby-save.v2.schema.json",
+  "title": "Lobby save file, schema version 2",
+  "description": "Unknown properties are allowed everywhere (additionalProperties is never false): newer versions and other tools may add fields, and the app preserves them.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "appVersion",
+    "createdAt",
+    "updatedAt",
+    "settings",
+    "rooms",
+    "objects",
+    "links",
+    "assets",
+    "extensions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "appVersion": {
+      "type": "string"
+    },
+    "createdAt": {
+      "$ref": "#/$defs/date"
+    },
+    "updatedAt": {
+      "$ref": "#/$defs/date"
+    },
+    "settings": {
+      "$ref": "#/$defs/settings"
+    },
+    "view": {
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "player": {
+          "type": "object",
+          "properties": {
+            "position": {
+              "$ref": "#/$defs/vec3"
+            },
+            "yaw": {
+              "type": "number"
+            },
+            "pitch": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "rooms": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/room"
+      }
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/object"
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/link"
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/asset"
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "description": "Namespaced data from future or third-party features, e.g. { \"com.example.plugin\": {...} }"
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "description": "ISO 8601 date-time"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "mouseSensitivity": {
+          "type": "number",
+          "minimum": 0
+        },
+        "invertY": {
+          "type": "boolean"
+        },
+        "fov": {
+          "type": "number",
+          "minimum": 30,
+          "maximum": 120
+        },
+        "quality": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "auto"
+          ],
+          "description": "auto (app 0.6.0) adjusts the real-light pool from recent frame time."
+        },
+        "showFps": {
+          "type": "boolean"
+        },
+        "snap": {
+          "type": "boolean"
+        },
+        "lighting": {
+          "type": "object",
+          "properties": {
+            "preset": {
+              "enum": [
+                "day",
+                "evening",
+                "night"
+              ]
+            },
+            "shadows": {
+              "type": "boolean"
+            }
+          }
+        },
+        "movement": {
+          "type": "object",
+          "description": "Added in app 0.2.0 (additive). Movement mode and the Settings-slider overrides; all other movement constants live in code (MOVE in src/player.js).",
+          "properties": {
+            "mode": {
+              "enum": [
+                "normal",
+                "apex"
+              ]
+            },
+            "stimKey": {
+              "type": "string",
+              "description": "Legacy (app 0.2.0). Replaced by keybinds.binds.stim; read once when a save has no keybinds."
+            },
+            "crouchCtrl": {
+              "type": "boolean",
+              "description": "Legacy (app 0.2.0). Replaced by keybinds.binds.crouch[1]; read once when a save has no keybinds."
+            },
+            "showHud": {
+              "type": "boolean"
+            },
+            "tuning": {
+              "type": "object",
+              "properties": {
+                "groundSpeed": {
+                  "type": "number"
+                },
+                "airAccel": {
+                  "type": "number"
+                },
+                "gravity": {
+                  "type": "number"
+                },
+                "jumpHeight": {
+                  "type": "number"
+                },
+                "stimMult": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        "practiceRoomAdded": {
+          "type": "boolean",
+          "description": "Set once the Movement Practice room was added (so it is never re-added)."
+        },
+        "keybinds": {
+          "type": "object",
+          "description": "Added in app 0.3.0 (additive, schema stays v1). Missing actions get their defaults on load; unknown action ids are kept.",
+          "properties": {
+            "binds": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "minItems": 0,
+                "maxItems": 2,
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "KeyboardEvent.code with optional Ctrl+/Shift+/Alt+ prefixes (\"Ctrl+KeyF\"), MouseN, WheelUp or WheelDown; null = unbound"
+                }
+              },
+              "description": "action id -> [primary, secondary]"
+            },
+            "tapMode": {
+              "enum": [
+                "apex",
+                "always",
+                "off"
+              ],
+              "description": "when the tap actions (tapForward, tapJump) are live"
+            }
+          }
+        },
+        "performance": {
+          "type": "object",
+          "description": "Added in app 0.6.0 (additive, schema stays 2).",
+          "properties": {
+            "culling": {
+              "type": "boolean"
+            },
+            "maxLights": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 8
+            },
+            "pixelRatioCap": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 3
+            },
+            "adaptiveRes": {
+              "type": "boolean"
+            }
+          }
+        },
+        "typewriter": {
+          "type": "object",
+          "description": "Added in app 0.7.0 (additive, schema stays 2).",
+          "properties": {
+            "click": {
+              "type": "boolean",
+              "description": "Soft key-click sound while typing at a typewriter (default true)."
+            }
+          }
+        },
+        "drawing": {
+          "type": "object",
+          "description": "Added in app 0.7.4 (additive, schema stays 2). Shared recent colors for drawing tools.",
+          "properties": {
+            "recentColors": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Most recently used drawing colors as #rrggbb, newest first, up to 12."
+            }
+          }
+        }
+      }
+    },
+    "room": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "layout"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "layout": {
+          "type": "object",
+          "required": [
+            "x",
+            "z",
+            "width",
+            "depth",
+            "height"
+          ],
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "z": {
+              "type": "number"
+            },
+            "width": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "depth": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "height": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "floorColor": {
+              "$ref": "#/$defs/color"
+            },
+            "wallColor": {
+              "$ref": "#/$defs/color"
+            },
+            "doors": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "wall",
+                  "offset",
+                  "width"
+                ],
+                "properties": {
+                  "wall": {
+                    "enum": [
+                      "north",
+                      "south",
+                      "east",
+                      "west"
+                    ]
+                  },
+                  "offset": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number"
+                  },
+                  "height": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ambient": {
+          "type": "object",
+          "properties": {
+            "level": {
+              "type": "number",
+              "minimum": 0
+            },
+            "color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        }
+      }
+    },
+    "transform": {
+      "type": "object",
+      "required": [
+        "position",
+        "rotation"
+      ],
+      "description": "World position in meters. Rotation is Euler radians [x, y, z] applied in YXZ order (yaw first).",
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/vec3"
+        },
+        "rotation": {
+          "$ref": "#/$defs/vec3"
+        }
+      }
+    },
+    "object": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "title",
+        "editedAt",
+        "transform",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "type": "string",
+          "description": "paper | image | whiteboard | pinboard | furniture | flashcards. Unknown types are kept and shown as placeholders."
+        },
+        "roomId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/date"
+        },
+        "editedAt": {
+          "$ref": "#/$defs/date"
+        },
+        "transform": {
+          "$ref": "#/$defs/transform"
+        },
+        "data": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "paper"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/paperData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "image"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/imageData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "whiteboard"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/whiteboardData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "furniture"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/furnitureData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "flashcards"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/flashcardsData"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "pmNode": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "description": "Tiptap / ProseMirror JSON node",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "attrs": {
+          "type": "object"
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type"
+            ]
+          }
+        },
+        "content": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pmNode"
+          }
+        }
+      }
+    },
+    "paperData": {
+      "type": "object",
+      "required": [
+        "body"
+      ],
+      "properties": {
+        "bodyFormat": {
+          "const": "tiptap-json/1"
+        },
+        "body": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pmNode"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "doc"
+                }
+              }
+            }
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "layers": {
+          "type": "array",
+          "description": "Optional doodle strokes (app 0.7.5, additive). Same layer objects as a whiteboard. Missing means no art.",
+          "items": { "type": "object" }
+        }
+      }
+    },
+    "imageData": {
+      "type": "object",
+      "required": [
+        "assetId"
+      ],
+      "properties": {
+        "assetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "caption": {
+          "type": "string"
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "canvas": {
+          "type": "object",
+          "description": "Canonical doodle canvas size (app 0.7.5, additive), usually the source image size capped at 1600 px.",
+          "required": ["w", "h"],
+          "properties": { "w": { "type": "number" }, "h": { "type": "number" } }
+        },
+        "layers": {
+          "type": "array",
+          "description": "Optional doodle strokes (app 0.7.5, additive). Same layer objects as a whiteboard. Missing means no art.",
+          "items": { "type": "object" }
+        }
+      }
+    },
+    "whiteboardData": {
+      "type": "object",
+      "required": [
+        "mount",
+        "layers"
+      ],
+      "properties": {
+        "mount": {
+          "enum": [
+            "wall",
+            "stand"
+          ]
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "canvas": {
+          "type": "object",
+          "required": [
+            "w",
+            "h"
+          ],
+          "properties": {
+            "w": {
+              "type": "number"
+            },
+            "h": {
+              "type": "number"
+            }
+          }
+        },
+        "background": {
+          "$ref": "#/$defs/color"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "hidden": {
+                "type": "boolean"
+              },
+              "locked": {
+                "type": "boolean"
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "stroke"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "color",
+                    "width",
+                    "points"
+                  ],
+                  "properties": {
+                    "color": {
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "number"
+                    },
+                    "points": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "image"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "assetId",
+                    "x",
+                    "y",
+                    "w",
+                    "h"
+                  ],
+                  "properties": {
+                    "assetId": {
+                      "type": "string"
+                    },
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "w": {
+                      "type": "number"
+                    },
+                    "h": {
+                      "type": "number"
+                    },
+                    "rotation": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "line"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "color",
+                    "width",
+                    "x1",
+                    "y1",
+                    "x2",
+                    "y2"
+                  ],
+                  "properties": {
+                    "color": {
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "number"
+                    },
+                    "x1": {
+                      "type": "number"
+                    },
+                    "y1": {
+                      "type": "number"
+                    },
+                    "x2": {
+                      "type": "number"
+                    },
+                    "y2": {
+                      "type": "number"
+                    },
+                    "arrow": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "text"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "x",
+                    "y",
+                    "w",
+                    "h"
+                  ],
+                  "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "w": { "type": "number" },
+                    "h": { "type": "number" },
+                    "text": { "type": "string" },
+                    "color": { "type": "string" },
+                    "fontSize": { "type": "number" },
+                    "font": { "type": "string" }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "furnitureData": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "desk | table | chair | shelf | bed | cabinet | floorLamp | deskLamp | ceilingLight | wallSconce | stringLights | lantern | block | jumpPad | typewriter (new kinds are additive)"
+        },
+        "size": {
+          "type": "object",
+          "required": [
+            "w",
+            "h",
+            "d"
+          ],
+          "properties": {
+            "w": {
+              "type": "number"
+            },
+            "h": {
+              "type": "number"
+            },
+            "d": {
+              "type": "number"
+            }
+          }
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "parts": {
+          "type": "object"
+        },
+        "light": {
+          "type": "object",
+          "properties": {
+            "on": {
+              "type": "boolean"
+            },
+            "color": {
+              "$ref": "#/$defs/color"
+            },
+            "intensity": {
+              "type": "number",
+              "minimum": 0
+            },
+            "range": {
+              "type": "number",
+              "minimum": 0
+            },
+            "type": {
+              "enum": [
+                "point",
+                "spot"
+              ]
+            },
+            "angle": {
+              "type": "number"
+            },
+            "flicker": {
+              "type": "boolean"
+            }
+          }
+        },
+        "pad": {
+          "type": "object",
+          "description": "jumpPad only: per-pad launch speeds in m/s; null = movement default",
+          "properties": {
+            "up": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "forward": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": [
+        "id",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "from": {
+          "$ref": "#/$defs/id"
+        },
+        "to": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string"
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        }
+      }
+    },
+    "asset": {
+      "type": "object",
+      "required": [
+        "id",
+        "mime",
+        "width",
+        "height",
+        "bytes"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "string",
+          "description": "base64 without the data: prefix"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "hash": {
+          "type": "string"
+        }
+      }
+    },
+    "flashcardsData": {
+      "type": "object",
+      "required": [
+        "cards"
+      ],
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flashcard"
+          }
+        }
+      }
+    },
+    "flashcard": {
+      "type": "object",
+      "required": [
+        "id",
+        "front",
+        "back"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "front": {
+          "type": "string"
+        },
+        "back": {
+          "type": "string"
+        },
+        "frontLayers": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Vector strokes / text drawn on the front of this card (additive, app 0.7.4)."
+        },
+        "backLayers": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Vector strokes / text drawn on the back of this card (additive, app 0.7.4)."
+        }
+      }
+    }
+  }
+}

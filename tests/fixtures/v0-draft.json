@@ -1,0 +1,50 @@
+{
+  "createdAt": "2026-11-01T12:00:00.000Z",
+  "updatedAt": "2026-11-01T12:00:00.000Z",
+  "rooms": [
+    {
+      "id": "room_a",
+      "name": "Draft Hall",
+      "layout": {
+        "x": 0,
+        "z": 0,
+        "width": 8,
+        "depth": 8,
+        "height": 3
+      }
+    }
+  ],
+  "papers": [
+    {
+      "id": "p1",
+      "title": "Draft paper",
+      "text": "line one\nline two",
+      "x": 0,
+      "y": 0.002,
+      "z": 1,
+      "roomId": "room_a",
+      "draftExtra": "kept"
+    }
+  ],
+  "whiteboard": {
+    "id": "wb0",
+    "title": "Draft board",
+    "position": [
+      0,
+      1.5,
+      -3.88
+    ],
+    "strokes": [
+      {
+        "color": "#000000",
+        "width": 4,
+        "points": [
+          10,
+          10,
+          200,
+          200
+        ]
+      }
+    ]
+  }
+}
