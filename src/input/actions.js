@@ -25,6 +25,7 @@ export const ACTIONS = [
   { id: 'importImage', label: 'Import image', group: 'Objects', kind: 'press', ctx: ['walk'], def: ['KeyI', null] },
   { id: 'delete', label: 'Delete (with Undo)', group: 'Objects', kind: 'press', ctx: ['walk', 'build', 'board'], def: ['Delete', 'Backspace'] },
   { id: 'duplicate', label: 'Duplicate', group: 'Objects', kind: 'press', ctx: ['walk', 'build'], def: ['Ctrl+KeyD', null] },
+  { id: 'lockObject', label: 'Lock / unlock a model', group: 'Objects', kind: 'press', ctx: ['walk', 'build'], def: ['KeyL', null] },
   // app
   { id: 'find', label: 'Find (Ctrl+F search)', group: 'App', kind: 'press', ctx: ['walk', 'build', 'search'], def: ['Ctrl+KeyF', null] },
   { id: 'build', label: 'Build mode on / off', group: 'App', kind: 'press', ctx: ['walk', 'build'], def: ['KeyB', null] },

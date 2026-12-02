@@ -5,13 +5,16 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { app, markDirty, canEdit, requestRender } from '../state.js';
 import { $, show, toast } from './dom.js';
 import { player, syncCamera } from '../player.js';
-import { storeTransform, rebuildRecord, refreshLamp, refreshPaper, refreshDeckTitle } from '../world/objects.js';
+import { storeTransform, rebuildRecord, refreshLamp, refreshPaper, refreshDeckTitle, setModelLocked, syncLockVisual } from '../world/objects.js';
 import { addObject, removeObject, rebuildColliders, rebuildLinks, updateRoomId, makeOutline, removeOutline, setCeilingsVisible, worldCenter } from '../world/world.js';
 import { snapshotRecords, pushDelete, worldUndo, worldRedo } from './worldHistory.js';
 import { buildRoom, roomAt } from '../world/rooms.js';
 import { FURNITURE_DEFAULTS, FURNITURE_KINDS, LAMP_KINDS, BULB_PRESETS, isLampKind, defaultFlashcardsData } from '../save/schema.js';
 import { parseLength, uid, nowISO, deepClone, escapeHTML } from '../util.js';
-import { typeLabel, duplicate } from '../interact.js';
+import { clampScaleMul, modelScaleMul, modelSizeReadout, applyModelScale } from './models.js';
+import { setModelPhysics, isModelLocked } from '../world/modelPhysics.js';
+
+import { typeLabel, duplicate, toggleModelLock } from '../interact.js';
 import { updateRoom } from '../player.js';
 import { pressActions } from '../input/input.js';
 import { snapPosition, snapYaw, buildSettings, setBuildSnap, toggleGridSnap, toggleSurfaceSnap, syncGridVisual, showSnapHint, clearSnapHint, disposeSnapVisuals, worldAABB } from './snap.js';
@@ -25,6 +28,7 @@ export function initBuild() {
   cv.addEventListener('pointerdown', onDown); // registered before OrbitControls so we can veto orbiting
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
+  cv.addEventListener('wheel', onBuildWheel, { capture: true, passive: false });
   // catalog
   const box = $('catalogItems'); box.innerHTML = '';
   const snapBox = document.createElement('div'); snapBox.id = 'catalogSnap'; box.appendChild(snapBox);
@@ -184,6 +188,35 @@ function planePoint(e, y) {
   return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), p) ? p : null;
 }
 
+
+function refreshSelOutline(rec) {
+  const old = B.outlines.get(rec.obj.id);
+  if (old) { removeOutline(old); B.outlines.delete(rec.obj.id); }
+  if (B.sel.includes(rec.obj.id)) B.outlines.set(rec.obj.id, makeOutline(rec, '#ffd84d'));
+  syncLockVisual(rec);
+}
+
+/** Shift+wheel uniformly scales selected models (does not zoom the build camera). */
+function onBuildWheel(e) {
+  if (app.mode !== 'build' || !e.shiftKey) return;
+  const models = selRecs().filter((r) => r.obj.type === 'model');
+  if (!models.length) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (!canEdit()) return;
+  const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
+  for (const r of models) {
+    r.obj.data.scaleMul = clampScaleMul((r.obj.data.scaleMul || 1) * factor);
+    applyModelScale(r);
+    refreshSelOutline(r);
+    r.obj.editedAt = nowISO();
+  }
+  rebuildColliders();
+  markDirty('model-scale');
+  renderPanel();
+  requestRender();
+}
+
 function onDown(e) {
   if (app.mode !== 'build' || e.button !== 0) return;
   const rec = pick(e);
@@ -193,9 +226,17 @@ function onDown(e) {
     if (!B.sel.includes(rec.obj.id)) selectIds([rec.obj.id], e.shiftKey);
     else if (e.shiftKey) { selectIds([rec.obj.id], true); return; }
     if (app.readOnly) return;
+    if (isModelLocked(rec.obj)) {
+      toast('Locked — press L to unlock', { kind: 'warn' });
+      return;
+    }
     const y = rec.root.position.y;
     const p0 = planePoint(e, y);
-    if (p0) { const sr = selRecs(); B.drag = { y, p0, orig: sr.concat(ridersFor(sr)).map((r) => ({ r, pos: r.root.position.clone() })), moved: false }; }
+    if (p0) {
+      const sr = selRecs().filter((r) => !isModelLocked(r.obj));
+      if (!sr.length) return;
+      B.drag = { y, p0, orig: sr.concat(ridersFor(sr)).filter((r) => !isModelLocked(r.obj)).map((r) => ({ r, pos: r.root.position.clone() })), moved: false };
+    }
   }
 }
 function onMove(e) {
@@ -238,14 +279,17 @@ function commitMoves(recs) {
 /** Programmatic move used by tests and the panel. */
 export function moveSelectionBy(dx, dz) {
   if (!canEdit(toast)) return;
-  const sr = selRecs(); const recs = sr.concat(ridersFor(sr));
+  const sr = selRecs().filter((r) => !isModelLocked(r.obj));
+  if (!sr.length) return;
+  const recs = sr.concat(ridersFor(sr)).filter((r) => !isModelLocked(r.obj));
   for (const r of recs) { r.root.position.x += dx; r.root.position.z += dz; r.root.updateMatrixWorld(true); }
   commitMoves(recs);
 }
 
 export function rotateSelection(deg) {
   if (!canEdit(toast)) return;
-  const recs = selRecs();
+  const recs = selRecs().filter((r) => !isModelLocked(r.obj));
+  if (!recs.length) { if (selRecs().some((r) => isModelLocked(r.obj))) toast('Locked — press L to unlock', { kind: 'warn' }); return; }
   for (const r of recs) {
     const rot = r.obj.transform.rotation;
     let yaw = (rot[1] || 0) + (deg * Math.PI) / 180;
@@ -288,12 +332,24 @@ export function buildKey(e) {
       case 'selectAll': e.preventDefault(); selectIds([...app.objects.values()].filter((r) => r.obj.roomId === app.currentRoomId && r.obj.type === 'furniture').map((r) => r.obj.id)); return true;
       case 'snapGrid': e.preventDefault(); toggleGridSnap(); syncSnapUi(); return true;
       case 'snapSurface': e.preventDefault(); toggleSurfaceSnap(); syncSnapUi(); return true;
+      case 'lockObject': {
+        e.preventDefault();
+        const recs = selRecs().filter((r) => r.obj.type === 'model');
+        if (!recs.length) return true;
+        const on = !recs[0].obj.data.locked;
+        for (const r of recs) setModelLocked(r, on);
+        toast(on ? 'Locked' : 'Unlocked');
+        renderPanel();
+        requestRender();
+        return true;
+      }
     }
   }
   return false;
 }
 
 export function focus(rec) {
+  if (typeof rec === 'string') rec = app.objects.get(rec);
   if (!rec || !B.controls) return;
   const c = worldCenter(rec);
   const off = app.camera.position.clone().sub(B.controls.target);
@@ -432,7 +488,36 @@ export function renderPanel() {
     row(p, 'Size W H', mathInput(d.size[0], (v) => { d.size[0] = v; changed(rec); }, { min: 0.05 }), mathInput(d.size[1], (v) => { d.size[1] = v; changed(rec); }, { min: 0.05 }));
   }
   if (o.type === 'model') {
-    row(p, 'Scale (1 = metres)', mathInput(d.scale ?? 0.001, (v) => { d.scale = Math.max(1e-6, v); changed(rec); }, { min: 1e-6, title: 'STLs are usually millimetres; 0.001 converts mm to metres' }));
+    if (d.scaleMul == null) d.scaleMul = 1;
+    const read = el('div', { className: 'modelSizeReadout' });
+    const syncSizeUi = () => { read.textContent = modelSizeReadout(d).text; };
+    const mulInp = el('input', { type: 'number', min: 0.05, max: 50, step: 0.1, value: String(modelScaleMul(d)), title: 'Type 3 for 3× the imported size' });
+    const slider = el('input', { type: 'range', min: 0.25, max: 8, step: 0.05, value: String(Math.min(8, Math.max(0.25, modelScaleMul(d)))) });
+    const applyMul = (v, commit = false) => {
+      d.scaleMul = clampScaleMul(v);
+      mulInp.value = String(Math.round(d.scaleMul * 1000) / 1000);
+      slider.value = String(Math.min(8, Math.max(0.25, d.scaleMul)));
+      applyModelScale(rec);
+      refreshSelOutline(rec);
+      if (rec.collide) rebuildColliders();
+      syncSizeUi();
+      rec.obj.editedAt = nowISO();
+      if (commit) markDirty('model-scale');
+      requestRender();
+    };
+    mulInp.oninput = () => applyMul(+mulInp.value, false);
+    mulInp.onchange = () => applyMul(+mulInp.value, true);
+    slider.oninput = () => applyMul(+slider.value, false);
+    slider.onchange = () => applyMul(+slider.value, true);
+    const minus = btn('−', () => applyMul((d.scaleMul || 1) / 1.25, true));
+    const plus = btn('+', () => applyMul((d.scaleMul || 1) * 1.25, true));
+    const sizeWrap = el('div', { className: 'modelScaleRow' });
+    sizeWrap.append(minus, mulInp, plus, slider);
+    row(p, 'Size (×)', sizeWrap);
+    read.style.gridColumn = '1 / -1';
+    p.appendChild(read);
+    syncSizeUi();
+    row(p, 'File units', mathInput(d.scale ?? 0.001, (v) => { d.scale = Math.max(1e-6, v); changed(rec); }, { min: 1e-6, title: 'STLs are usually millimetres; 0.001 converts mm to metres. 1 = the file is already in metres.' }));
     const axis = el('select');
     for (const [v, lab] of [['z', 'Z-up (CAD / 3MF)'], ['y', 'Y-up (already three.js)']]) {
       axis.appendChild(el('option', { value: v, textContent: lab, selected: (d.axis || 'z') === v }));
@@ -451,6 +536,16 @@ export function renderPanel() {
       changed(rec, false); renderPanel();
     };
     row(p, 'Tank (armor calc)', tank);
+    const lock = el('input', { type: 'checkbox', checked: !!d.locked });
+    lock.onchange = () => {
+      setModelLocked(rec, lock.checked);
+      renderPanel();
+    };
+    row(p, 'Lock (L)', lock);
+    const phys = el('input', { type: 'checkbox', checked: !!d.physics, disabled: !!d.locked });
+    phys.title = d.locked ? 'Physics is off while the model is locked' : 'Off by default. When on, the model falls and rests on floors and tabletops.';
+    phys.onchange = () => { setModelPhysics(rec, phys.checked); };
+    row(p, 'Physics', phys);
     const r2 = el('div', { className: 'row' });
     r2.append(btn('Paint', async () => { const { openModelStudio } = await import('./modelStudio.js'); exitBuild(); openModelStudio(rec, { tab: 'paint' }); }));
     if (d.tank || d.tags?.includes('tank')) {

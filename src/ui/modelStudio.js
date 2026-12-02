@@ -177,7 +177,7 @@ function hitPlate(e) {
 function onPointerDown(e) {
   if (app.mode !== 'model') return;
   if (e.target?.closest?.('#modelStudioBar, #modelPaintTools, #modelArmorTools, #colorPopover, #modelArmorReadout')) return;
-  if (e.button === 2 || e.button === 1 || e.altKey) return; // orbit / dolly
+  if (e.button === 2 || e.button === 1 || e.altKey || e.spaceKey || S.spaceHeld || S.orbitMod) return; // orbit / dolly
   if (S.tab === 'paint' && (S.tool === 'brush' || S.tool === 'eraser')) {
     if (!canEdit(toast)) return;
     const h = hitModel(e);
@@ -379,6 +379,22 @@ export function initModelStudio() {
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   cv.addEventListener('contextmenu', (e) => { if (app.mode === 'model') e.preventDefault(); });
+  window.addEventListener('keydown', onOrbitModDown);
+  window.addEventListener('keyup', onOrbitModUp);
+
+  $('modelOrbitLeft')?.addEventListener('click', () => orbitBy(-20, 0));
+  $('modelOrbitRight')?.addEventListener('click', () => orbitBy(20, 0));
+  $('modelOrbitUp')?.addEventListener('click', () => orbitBy(0, -12));
+  $('modelOrbitDown')?.addEventListener('click', () => orbitBy(0, 12));
+  $('modelZoomIn')?.addEventListener('click', () => zoomBy(1 / 1.2));
+  $('modelZoomOut')?.addEventListener('click', () => zoomBy(1.2));
+  $('modelResetView')?.addEventListener('click', () => resetView());
+  $('modelZoomSlider')?.addEventListener('input', (e) => {
+    const sl = S.controls; if (!sl) return;
+    const t = +e.target.value / 100;
+    const d = sl.minDistance * Math.pow(sl.maxDistance / sl.minDistance, t);
+    zoomTo(d);
+  });
 
   $('modelStudioDone')?.addEventListener('click', () => closeModelStudio(true));
   $('modelPaintTools')?.addEventListener('click', (e) => {
@@ -473,14 +489,28 @@ export async function openModelStudio(rec, { tab } = {}) {
   S.controls.enableDamping = true;
   S.controls.dampingFactor = 0.14;
   S.controls.enablePan = true;
+  S.controls.enableZoom = true;
+  S.controls.zoomToCursor = true;
   S.controls.mouseButtons = { LEFT: -1, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+  S.controls.touches = { ONE: -1, TWO: THREE.TOUCH.DOLLY_ROTATE };
   S.controls.minDistance = 0.15;
   S.controls.maxDistance = Math.max(8, radius * 8);
   S.controls.addEventListener('change', () => {
     if (S.heatmap) rebuildOverlays();
+    syncZoomUi();
     requestRender();
   });
   S.controls.update();
+  S.homeView = {
+    pos: app.camera.position.clone(),
+    target: c.clone(),
+    up: app.camera.up.clone(),
+  };
+  S.spaceHeld = false;
+  S.altHeld = false;
+  S.orbitMod = false;
+  S.controls.saveState();
+  syncZoomUi();
 
   S.overlays.name = 'armorOverlays';
   rec.root.add(S.overlays);
@@ -502,6 +532,7 @@ export function closeModelStudio(save = true) {
     if (S.tab === 'paint' || S.rec.obj.data.paint) savePaint(true);
   }
   S.controls?.dispose(); S.controls = null;
+  S.spaceHeld = false; S.altHeld = false; S.orbitMod = false; S.homeView = null;
   if (S.overlays.parent) S.overlays.parent.remove(S.overlays);
   while (S.overlays.children.length) {
     const ch = S.overlays.children[0];
@@ -606,6 +637,121 @@ export function paintWorld(x, y, z) {
   return n;
 }
 
+
+function typingTarget(el) {
+  const tag = el?.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el?.isContentEditable;
+}
+
+function onOrbitModDown(e) {
+  if (app.mode !== 'model') return;
+  if (typingTarget(e.target)) return;
+  if (e.code === 'Space' || e.code === 'AltLeft' || e.code === 'AltRight') {
+    if (e.code === 'Space') S.spaceHeld = true;
+    if (e.code === 'AltLeft' || e.code === 'AltRight') S.altHeld = true;
+    e.preventDefault();
+    syncOrbitModifier();
+  }
+}
+function onOrbitModUp(e) {
+  if (e.code === 'Space') S.spaceHeld = false;
+  if (e.code === 'AltLeft' || e.code === 'AltRight') S.altHeld = false;
+  if (app.mode === 'model') syncOrbitModifier();
+}
+
+function syncOrbitModifier() {
+  if (!S.controls) return;
+  const mod = !!(S.spaceHeld || S.altHeld);
+  S.orbitMod = mod;
+  if (S.painting) {
+    S.controls.mouseButtons.LEFT = -1;
+    S.controls.enabled = false;
+    return;
+  }
+  S.controls.mouseButtons.LEFT = mod ? THREE.MOUSE.ROTATE : -1;
+  S.controls.enabled = true;
+}
+
+function currentDistance() {
+  if (!S.controls) return 1;
+  return app.camera.position.distanceTo(S.controls.target);
+}
+
+function syncZoomUi() {
+  const sl = $('modelZoomSlider');
+  if (!sl || !S.controls) return;
+  const d = currentDistance();
+  const a = Math.log(Math.max(S.controls.minDistance, d) / S.controls.minDistance);
+  const b = Math.log(S.controls.maxDistance / S.controls.minDistance);
+  sl.value = String(Math.round(100 * (b <= 0 ? 0 : a / b)));
+}
+
+function applyViewSnap() {
+  if (!S.controls) return;
+  const damped = S.controls.enableDamping;
+  S.controls.enableDamping = false;
+  S.controls.update();
+  S.controls.enableDamping = damped;
+}
+
+export function orbitBy(azDeg, polDeg = 0) {
+  if (!S.controls) return null;
+  const t = S.controls.target;
+  const offset = app.camera.position.clone().sub(t);
+  const sph = new THREE.Spherical().setFromVector3(offset);
+  sph.theta += (azDeg * Math.PI) / 180;
+  sph.phi = THREE.MathUtils.clamp(sph.phi + (polDeg * Math.PI) / 180, 0.08, Math.PI - 0.08);
+  sph.makeSafe();
+  app.camera.position.copy(t).add(new THREE.Vector3().setFromSpherical(sph));
+  app.camera.lookAt(t);
+  applyViewSnap();
+  syncZoomUi();
+  requestRender();
+  return viewState();
+}
+
+export function zoomTo(distance) {
+  if (!S.controls) return null;
+  const t = S.controls.target;
+  const dir = app.camera.position.clone().sub(t);
+  if (dir.lengthSq() < 1e-8) dir.set(1, 0.4, 1);
+  dir.normalize();
+  const d = THREE.MathUtils.clamp(distance, S.controls.minDistance, S.controls.maxDistance);
+  app.camera.position.copy(t).addScaledVector(dir, d);
+  applyViewSnap();
+  syncZoomUi();
+  requestRender();
+  return viewState();
+}
+
+export function zoomBy(factor) {
+  return zoomTo(currentDistance() * factor);
+}
+
+export function resetView() {
+  if (!S.controls) return null;
+  if (typeof S.controls.reset === 'function') S.controls.reset();
+  else if (S.homeView) {
+    app.camera.position.copy(S.homeView.pos);
+    app.camera.up.copy(S.homeView.up);
+    S.controls.target.copy(S.homeView.target);
+    app.camera.lookAt(S.controls.target);
+    applyViewSnap();
+  }
+  syncZoomUi();
+  requestRender();
+  return viewState();
+}
+
+export function viewState() {
+  if (!S.controls) return null;
+  return {
+    distance: currentDistance(),
+    target: S.controls.target.toArray(),
+    position: app.camera.position.toArray(),
+  };
+}
+
 export const modelStudioApi = {
   open: (recOrId, opts) => openModelStudio(typeof recOrId === 'string' ? app.objects.get(recOrId) : recOrId, opts),
   close: closeModelStudio,
@@ -622,4 +768,9 @@ export const modelStudioApi = {
   addArmorPointLocal,
   commitArmorPlate,
   rebuildOverlays,
+  orbitBy,
+  zoomBy,
+  zoomTo,
+  resetView,
+  viewState,
 };

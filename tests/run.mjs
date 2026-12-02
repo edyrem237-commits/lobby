@@ -2801,6 +2801,23 @@ await test('model paint studio: vertex colours, undo, save/reload', async () => 
   await L(p, (id) => window.__lobby.modelStudio.open(id, { tab: 'paint' }), id);
   await p.waitForTimeout(400);
   assert((await L(p, () => window.__lobby.state().mode)) === 'model', 'studio opened');
+  const viewUi = await L(p, () => {
+    const bar = document.getElementById('modelViewTools');
+    return {
+      shown: !!(bar && !bar.classList.contains('hidden') && bar.getBoundingClientRect().width > 0),
+      reset: !!document.getElementById('modelResetView'),
+      orbit: !!document.getElementById('modelOrbitLeft') && !!document.getElementById('modelOrbitRight'),
+      zoom: !!document.getElementById('modelZoomSlider'),
+    };
+  });
+  assert(viewUi.shown && viewUi.reset && viewUi.orbit && viewUi.zoom, 'on-screen rotate/zoom/reset controls are visible: ' + JSON.stringify(viewUi));
+  const v0 = await L(p, () => window.__lobby.modelStudio.viewState());
+  const v1 = await L(p, () => window.__lobby.modelStudio.orbitBy(35, 0));
+  assert(v1 && Math.hypot(v1.position[0] - v0.position[0], v1.position[2] - v0.position[2]) > 0.05, 'orbit button/API moved the camera');
+  const v2 = await L(p, () => window.__lobby.modelStudio.zoomBy(1.3));
+  assert(v2.distance > v1.distance + 0.02, `zoom out increased distance (${v1.distance.toFixed(2)} -> ${v2.distance.toFixed(2)})`);
+  const v3 = await L(p, () => window.__lobby.modelStudio.resetView());
+  assert(near(v3.distance, v0.distance, 0.05), `Reset view restored the camera distance (v0=${JSON.stringify(v0)} v1=${JSON.stringify(v1)} v2=${JSON.stringify(v2)} v3=${JSON.stringify(v3)})`);
   await L(p, () => { window.__lobby.modelStudio.setColor('#c41e3a'); window.__lobby.modelStudio.setRadius(0.15); window.__lobby.modelStudio.setTool('brush'); });
   const painted = await L(p, () => window.__lobby.modelStudio.fillColor('#c41e3a'));
   assert(painted > 0, `fill painted ${painted} vertices`);
@@ -2924,6 +2941,119 @@ await test('tank armor calc: plane fit, effective thickness, save/reload', async
   noErrors(p, 'tank armor');
   await p.context().close();
   return `55° → 139 mm, glacis saved; shots/tank-armor.png`;
+});
+
+
+
+await test('model scale multiplier: live W×D×H readout and collider', async () => {
+  const p = await newPage();
+  const stlB64 = readFileSync(path.join(ROOT, 'tests/fixtures/cube.stl')).toString('base64');
+  const id = await p.evaluate(async (b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    return window.__lobby.importModel(new File([bin], 'scale-cube.stl', { type: 'model/stl' }), { pos: { x: 0, y: 0, z: 0.6 } });
+  }, stlB64);
+  await L(p, (id) => window.__lobby.whenModelReady(id), id);
+  const before = await L(p, (id) => window.__lobby.modelSize(id), id);
+  assert(near(before.w, 0.2, 0.01) && near(before.h, 0.2, 0.01) && near(before.d, 0.2, 0.01), `imported size is 0.2 m (got ${JSON.stringify(before)})`);
+  const sized = await L(p, (id) => window.__lobby.setModelScale(id, 3), id);
+  assert(near(sized.scaleMul, 3, 0.001) && near(sized.w, 0.6, 0.01) && near(sized.h, 0.6, 0.01) && near(sized.d, 0.6, 0.01), `3× is 0.6 m (got ${JSON.stringify(sized)})`);
+  assert(sized.wMm === 600 && sized.dMm === 600 && sized.hMm === 600, `readout mm is 600×600×600 (got ${sized.text})`);
+  assert(sized.text.includes('600') && sized.text.includes('0.600'), `live readout text: ${sized.text}`);
+  assert(near(sized.collide.w, 0.6, 0.01) && near(sized.collide.h, 0.6, 0.01), 'collider scales with the multiplier');
+  const cols = await L(p, (id) => window.__lobby.objectColliders(id), id);
+  const col = cols[0];
+  const hx = col.hx != null ? col.hx : (col.maxX - col.minX) / 2;
+  assert(near(hx, 0.3, 0.03), `world collider half-width ≈ 0.3 m (got ${hx})`);
+
+  await L(p, () => window.__lobby.setPlayer(0, 1.2, 0, -0.4));
+  await L(p, () => window.__lobby.enterBuild());
+  await L(p, (id) => { window.__lobby.build.selectIds([id]); window.__lobby.build.focus(id); }, id);
+  await p.waitForTimeout(400);
+  const panel = await L(p, () => {
+    const read = document.querySelector('#buildPanel .modelSizeReadout');
+    return { text: read?.textContent || '' };
+  });
+  assert(panel.text.includes('600') && panel.text.includes('mm'), `properties readout shows 600 mm (got "${panel.text}")`);
+  await L(p, () => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'model-scale.png') });
+
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  const obj = exported.objects.find((o) => o.id === id);
+  assert(obj.data.scaleMul === 3, 'scaleMul persisted in the save');
+  assert(validateV2(exported), 'schema accepts scaleMul: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+  await L(p, () => window.__lobby.exitBuild());
+  await L(p, (text) => window.__lobby.importText(text), JSON.stringify(exported));
+  await p.waitForTimeout(500);
+  const again = await L(p, () => {
+    const o = window.__lobby.doc().objects.find((x) => x.type === 'model' && x.data.scaleMul === 3);
+    return o ? window.__lobby.modelSize(o.id) : null;
+  });
+  assert(again && near(again.w, 0.6, 0.01) && near(again.scaleMul, 3, 0.001), `scale survived reload (${JSON.stringify(again)})`);
+  noErrors(p, 'model scale');
+  await p.context().close();
+  return `3× → 600 mm readout + collider; shots/model-scale.png`;
+});
+
+await test('model lock pins mid-air and disables physics; physics falls and rests', async () => {
+  const p = await newPage();
+  await L(p, () => window.__lobby.setPhysicsEnabled(true));
+  const stlB64 = readFileSync(path.join(ROOT, 'tests/fixtures/cube.stl')).toString('base64');
+  const id = await p.evaluate(async (b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    return window.__lobby.importModel(new File([bin], 'phys-cube.stl', { type: 'model/stl' }), { pos: { x: 0, y: 0, z: 0.8 } });
+  }, stlB64);
+  await L(p, (id) => window.__lobby.whenModelReady(id), id);
+
+  // --- lock in mid-air, physics on: must not fall, and must persist ---
+  await L(p, (id) => window.__lobby.setModelPose(id, { x: 0, y: 1.25, z: 0.8 }), id);
+  await L(p, (id) => { window.__lobby.setModelPhysics(id, true); window.__lobby.setModelLocked(id, true); }, id);
+  const lockedAt = await L(p, (id) => window.__lobby.modelBody(id), id);
+  assert(lockedAt.locked && lockedAt.physics && !lockedAt.canSimulate, `locked body is not simulated (${JSON.stringify(lockedAt)})`);
+  assert(near(lockedAt.y, 1.25, 0.02), `locked mid-air at 1.25 m (got ${lockedAt.y})`);
+  await L(p, () => window.__lobby.stepPhysics(2));
+  const stillAir = await L(p, (id) => window.__lobby.modelBody(id), id);
+  assert(near(stillAir.y, 1.25, 0.02), `lock disables physics (still at ${stillAir.y}, was 1.25)`);
+
+  await L(p, () => window.__lobby.setPlayer(0, 2.4, 0, -0.35));
+  await L(p, (id) => window.__lobby.lookAt(id), id);
+  await p.waitForTimeout(300);
+  await L(p, () => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'model-lock.png') });
+
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  const obj = exported.objects.find((o) => o.id === id);
+  assert(obj.data.locked === true && Math.abs(obj.transform.position[1] - 1.25) < 0.03, `lock + mid-air pose saved (y=${obj.transform.position[1]})`);
+  assert(validateV2(exported), 'schema accepts locked/physics: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+  await L(p, (text) => window.__lobby.importText(text), JSON.stringify(exported));
+  await p.waitForTimeout(500);
+  const reloaded = await L(p, () => {
+    const o = window.__lobby.doc().objects.find((x) => x.type === 'model' && x.data.locked);
+    return o ? { ...window.__lobby.modelBody(o.id), id: o.id } : null;
+  });
+  assert(reloaded && reloaded.locked && near(reloaded.y, 1.25, 0.03), `lock-in-air survived reload (${JSON.stringify(reloaded)})`);
+
+  // --- unlock, keep physics on, fall and rest on the floor ---
+  const fallId = reloaded.id;
+  await L(p, (id) => window.__lobby.setModelLocked(id, false), fallId);
+  await L(p, (id) => window.__lobby.setModelPhysics(id, true), fallId);
+  await L(p, (id) => window.__lobby.wakeModel(id), fallId);
+  await L(p, () => window.__lobby.stepPhysics(0.25));
+  const mid = await L(p, (id) => window.__lobby.modelBody(id), fallId);
+  assert(mid.y < 1.25 - 0.1 && mid.y > 0.05, `falling after unlock (y=${mid.y})`);
+  await L(p, () => window.__lobby.setPlayer(0, 2.2, 0, -0.4));
+  await L(p, (id) => window.__lobby.lookAt(id), fallId);
+  await p.waitForTimeout(200);
+  await L(p, () => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'model-physics.png') });
+
+  await L(p, () => window.__lobby.stepPhysics(3));
+  const rest = await L(p, (id) => window.__lobby.modelBody(id), fallId);
+  assert(rest.y < 0.08, `came to rest on the floor (y=${rest.y})`);
+  assert(rest.sleep || rest.onGround, `sleeps or reports onGround (${JSON.stringify(rest)})`);
+
+  noErrors(p, 'model lock/physics');
+  await p.context().close();
+  return `lock-in-air persist, fall-and-rest, lock disables physics; shots/model-lock.png, shots/model-physics.png`;
 });
 
 

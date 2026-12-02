@@ -51,6 +51,9 @@ export function defaultModelData() {
     tank: false,
     paint: null,
     armor: { ricochetDeg: 70, plates: [] },
+    scaleMul: 1,   // display multiplier relative to the imported size
+    locked: false, // pins position / rotation (including mid-air)
+    physics: false, // opt-in rigid body; off by default
   };
 }
 
@@ -392,6 +395,46 @@ export function previewModelSize(file) {
   return { w: 0.2, h: 0.2, d: 0.2 };
 }
 
+
+/** Clamp the user-facing size multiplier (3 = 3× the imported size). */
+export function clampScaleMul(m) {
+  const n = +m;
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.max(0.05, Math.min(50, n));
+}
+export function modelScaleMul(data) {
+  return clampScaleMul(data?.scaleMul ?? 1);
+}
+/** World-space AABB size in metres (data.size is the unscaled, unit-converted mesh). */
+export function modelWorldSize(data) {
+  const m = modelScaleMul(data);
+  const s = data?.size || { w: 0.2, h: 0.2, d: 0.2 };
+  return { w: s.w * m, h: s.h * m, d: s.d * m, mul: m };
+}
+export function modelSizeReadout(data) {
+  const s = modelWorldSize(data);
+  const mm = (x) => Math.round(x * 1000);
+  const metres = (x) => x.toFixed(3);
+  return {
+    ...s,
+    wMm: mm(s.w), dMm: mm(s.d), hMm: mm(s.h),
+    text: `${mm(s.w)} × ${mm(s.d)} × ${mm(s.h)} mm  (${metres(s.w)} × ${metres(s.d)} × ${metres(s.h)} m)`,
+    short: `${mm(s.w)}×${mm(s.d)}×${mm(s.h)} mm`,
+  };
+}
+
+/** Apply data.scaleMul as a uniform root.scale and refresh the world-space collider.
+ *  Vertex paint and armor points stay in unscaled model-local space and follow the root. */
+export function applyModelScale(rec) {
+  if (!rec || rec.obj?.type !== 'model') return rec;
+  const m = modelScaleMul(rec.obj.data);
+  rec.root.scale.setScalar(m);
+  rec.root.updateMatrixWorld(true);
+  const s = modelWorldSize(rec.obj.data);
+  rec.collide = { w: s.w, d: s.d, h: s.h };
+  return rec;
+}
+
 export function clearModelCache() { geoCache.clear(); }
 
 export const modelsApi = {
@@ -405,6 +448,11 @@ export const modelsApi = {
   applyPaintToGeometry,
   defaultModelData,
   syncTankFlag,
+  clampScaleMul,
+  modelScaleMul,
+  modelWorldSize,
+  modelSizeReadout,
+  applyModelScale,
   WARN_BYTES: MODEL_WARN_BYTES,
   WARN_TRIS: MODEL_WARN_TRIS,
 };

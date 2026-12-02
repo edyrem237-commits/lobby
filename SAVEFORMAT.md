@@ -203,7 +203,9 @@ No schema version bump.
 
 A new object type `model` represents an imported STL or 3MF mesh. `data.assetId` points at an `assets` entry with `kind: "model"`, `mime` like `model/stl` or `model/3mf`, `bytes` (base64 of the original file), `hash`, and `size`. The raw bytes are also cached in IndexedDB under `model:<hash>` (same `lobby` / `kv` store as fonts and oversized autosaves). Missing `kind` still means an image or older asset.
 
-`data.scale` is the unit conversion applied when the mesh is built (default `0.001`, millimetres to metres). `data.axis` is `"z"` (CAD / 3MF Z-up, baked to Y-up) or `"y"`. `data.color` is the fallback base colour. `data.size` `{w,h,d}` and `data.triangles` are cached after the first build. `data.tags` is an optional string array; `data.tank` is a boolean mirrored with the `"tank"` tag.
+`data.scale` is the unit conversion applied when the mesh is built (default `0.001`, millimetres to metres). `data.scaleMul` is a uniform display multiplier relative to that imported size (default `1`; type `3` for 3×). World dimensions are `data.size × scaleMul`. `data.axis` is `"z"` (CAD / 3MF Z-up, baked to Y-up) or `"y"`. `data.color` is the fallback base colour. `data.size` `{w,h,d}` and `data.triangles` are cached after the first build (unscaled, in metres). `data.tags` is an optional string array; `data.tank` is a boolean mirrored with the `"tank"` tag.
+
+`data.locked` (default `false`) pins position and rotation, including mid-air. Locked models cannot be dragged, carried, snapped, or simulated. `data.physics` (default `false`) opts the model into a lightweight rigid body (gravity, rest on floors / tabletops / other objects, collision with the player and other colliders). Simulation is skipped while locked. `settings.physics` `{ "enabled": true, "gravity": 9.8 }` is a global master switch (default on so a per-model toggle works immediately).
 
 `data.paint` is an optional vertex-colour layer `{ "format": "rgb8", "count": N, "colors": "<base64 of N×3 Uint8 RGB>" }`. Missing means the mesh uses its 3MF/STL base colours (or `data.color`).
 

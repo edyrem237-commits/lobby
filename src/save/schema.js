@@ -41,6 +41,9 @@ export function defaultSettings() {
     // Keybinds (added in app 0.3.0; additive). binds: action id -> [primary, secondary]; missing actions get defaults.
     // Older saves may also carry an unused tapMode field; it is kept and ignored.
     keybinds: defaultKeybinds(),
+    // Model rigid-body physics (app 0.7.9, additive). Global master switch;
+    // each model also has data.physics (off by default).
+    physics: { enabled: true, gravity: 9.8 },
   };
 }
 
@@ -91,6 +94,7 @@ const TYPE_DEFAULTS = {
     assetId: null, format: 'stl', scale: 0.001, axis: 'z', color: '#9aa3ad',
     size: { w: 0.2, h: 0.2, d: 0.2 }, triangles: 0, tags: [], tank: false,
     paint: null, armor: { ricochetDeg: 70, plates: [] },
+    scaleMul: 1, locked: false, physics: false,
   }),
 };
 
@@ -160,6 +164,8 @@ export function normalizeDoc(doc) {
   });
   const kb = doc.settings.keybinds;
   if (!kb.binds || typeof kb.binds !== 'object') kb.binds = defaultKeybinds().binds;
+  const defBinds = defaultKeybinds().binds;
+  for (const [k, v] of Object.entries(defBinds)) if (!Array.isArray(kb.binds[k])) kb.binds[k] = [...v];
   for (const [k, v] of Object.entries(kb.binds)) if (!Array.isArray(v)) kb.binds[k] = [null, null];
   // 0.2.0 saves kept stimKey / crouchCtrl on settings.movement. Those actions are gone;
   // the fields stay in the file untouched and are not copied into keybinds.

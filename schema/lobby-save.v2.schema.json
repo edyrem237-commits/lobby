@@ -304,6 +304,20 @@
               "description": "Most recently used drawing colors as #rrggbb, newest first, up to 12."
             }
           }
+        },
+        "physics": {
+          "type": "object",
+          "description": "Added in app 0.7.9 (additive, schema stays 2). Global master switch for per-model rigid bodies.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "When false, no model simulates even if data.physics is true. Default true."
+            },
+            "gravity": {
+              "type": "number",
+              "description": "Downward acceleration in m/s² (default 9.8)."
+            }
+          }
         }
       }
     },
@@ -1249,6 +1263,18 @@
         },
         "lodProxy": {
           "type": "boolean"
+        },
+        "scaleMul": {
+          "type": "number",
+          "description": "Uniform display multiplier relative to the imported (unit-converted) size. Default 1. World size = data.size × scaleMul."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "When true, position and rotation are pinned (including mid-air). No dragging, snapping, or physics."
+        },
+        "physics": {
+          "type": "boolean",
+          "description": "When true (and settings.physics.enabled, and not locked), the model is a lightweight rigid body. Default false."
         },
         "paint": {
           "oneOf": [

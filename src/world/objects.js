@@ -1,6 +1,6 @@
 // Creates and updates the 3D runtime record for each saved object.
 import * as THREE from 'three';
-import { app, requestRender } from '../state.js';
+import { app, markDirty, requestRender } from '../state.js';
 import { buildFurniture } from './furniture.js';
 import { renderPaper } from './paperRender.js';
 import { renderBoard, paintLayers } from './boardRender.js';
@@ -8,7 +8,8 @@ import { bakeWhenFontsReady, fontsUsedInPaper, fontsUsedInLayers } from '../ui/f
 import { lambert, glowTexture, sharedGeo } from './materials.js';
 import { assetImage } from '../ui/assets.js';
 import { isLampKind } from '../save/schema.js';
-import { buildModelPrepared, makeModelMaterial, makeProxyMesh, syncTankFlag } from '../ui/models.js';
+import { nowISO } from '../util.js';
+import { buildModelPrepared, makeModelMaterial, makeProxyMesh, syncTankFlag, applyModelScale } from '../ui/models.js';
 import { fillArmorGroup, normalizeArmor } from '../ui/armor.js';
 
 export const PAPER_LO = [256, 336];
@@ -46,6 +47,7 @@ export function applyTransform(rec) {
   const t = rec.obj.transform;
   rec.root.position.fromArray(t.position);
   rec.root.rotation.set(t.rotation[0] || 0, t.rotation[1] || 0, t.rotation[2] || 0, EULER_ORDER);
+  if (rec.obj.type === 'model') applyModelScale(rec);
   rec.root.updateMatrixWorld(true);
 }
 export function storeTransform(rec) {
@@ -277,6 +279,8 @@ function build(rec) {
       rec.collide = { w: s.w, d: s.d, h: s.h };
       rec.local.set(new THREE.Vector3(-s.w / 2, 0, -s.d / 2), new THREE.Vector3(s.w / 2, s.h, s.d / 2));
       rec.armorGroup = new THREE.Group(); rec.armorGroup.name = 'armorOverlays'; root.add(rec.armorGroup);
+      applyModelScale(rec);
+      rec.movable = !d.locked;
       rec.modelReady = mountModel(rec);
       break;
     }
@@ -295,7 +299,7 @@ export async function mountModel(rec) {
     const d = rec.obj.data;
     // Drop the placeholder (and any previous mesh) but keep the armor group.
     for (const ch of [...rec.root.children]) {
-      if (ch === rec.armorGroup) continue;
+      if (ch === rec.armorGroup || ch.userData?.lockOutline) continue;
       rec.root.remove(ch);
       ch.geometry?.dispose?.();
       if (ch.material && !ch.material.userData?.shared) ch.material.dispose?.();
@@ -323,6 +327,9 @@ export async function mountModel(rec) {
     fillArmorGroup(rec.armorGroup, rec);
     rec.obj.data.size = s;
     rec.obj.data.triangles = built.triangles;
+    applyModelScale(rec);
+    rec.movable = !d.locked;
+    syncLockVisual(rec);
     try { const { rebuildColliders } = await import('./world.js'); rebuildColliders(); } catch {}
     requestRender();
     return rec;
@@ -548,4 +555,54 @@ export function footprints(rec) {
   const hx = (c * rec.collide.w + s * rec.collide.d) / 2, hz = (s * rec.collide.w + c * rec.collide.d) / 2;
   const minY = rec.collide.h ? y : -Infinity, maxY = rec.collide.h ? y + rec.collide.h : Infinity;
   return [{ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY, maxY, objectId: rec.obj.id }];
+}
+
+/** Amber edge outline on a locked model (scales with root.scale / scaleMul). */
+export function syncLockVisual(rec) {
+  if (!rec || rec.obj.type !== 'model') return;
+  let g = rec.lockOutline;
+  if (!rec.obj.data.locked) {
+    if (g) {
+      g.parent?.remove(g);
+      g.geometry?.dispose?.();
+      g.material?.dispose?.();
+      rec.lockOutline = null;
+    }
+    rec.movable = true;
+    return;
+  }
+  rec.movable = false;
+  const size = new THREE.Vector3(); rec.local.getSize(size); const c = new THREE.Vector3(); rec.local.getCenter(c);
+  size.addScalar(0.05);
+  if (g) {
+    g.parent?.remove(g);
+    g.geometry?.dispose?.();
+    g.material?.dispose?.();
+  }
+  g = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x, size.y, size.z)),
+    new THREE.LineBasicMaterial({ color: '#ffcc66', depthTest: false, transparent: true, opacity: 0.95 }),
+  );
+  g.position.copy(c);
+  g.renderOrder = 997;
+  g.name = 'lockOutline';
+  g.userData.lockOutline = true;
+  rec.root.add(g);
+  rec.lockOutline = g;
+}
+
+export function setModelLocked(rec, on) {
+  if (!rec || rec.obj.type !== 'model') return false;
+  rec.obj.data.locked = !!on;
+  rec.movable = !rec.obj.data.locked;
+  if (rec.obj.data.locked && rec.phys) {
+    rec.phys.vel?.set?.(0, 0, 0);
+    rec.phys.sleep = true;
+    rec.phys.onGround = true;
+  }
+  syncLockVisual(rec);
+  rec.obj.editedAt = nowISO();
+  markDirty('model-lock');
+  requestRender();
+  return !!rec.obj.data.locked;
 }

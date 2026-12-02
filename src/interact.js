@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { app, markDirty, canEdit } from './state.js';
 import { player, forwardVec, collides } from './player.js';
 import { binds, bindingLabel } from './input/input.js';
-import { storeTransform, refreshLamp, refreshPaper, refreshDeckTitle } from './world/objects.js';
+import { storeTransform, refreshLamp, refreshPaper, refreshDeckTitle, setModelLocked } from './world/objects.js';
 import { roomWalls, roomSurfaces, rebuildColliders, rebuildLinks, removeObject, addObject, updateRoomId, makeOutline, removeOutline } from './world/world.js';
 import { snapshotRecords, pushDelete, worldUndo } from './ui/worldHistory.js';
 import { $, show, toast, promptText } from './ui/dom.js';
@@ -21,7 +21,10 @@ export const TYPE_LABEL = { paper: 'Paper', image: 'Image', whiteboard: 'Whitebo
 export function typeLabel(o) {
   if (o.type === 'furniture') return ({ desk: 'Desk', table: 'Table', chair: 'Chair', shelf: 'Shelf', bed: 'Bed', cabinet: 'Cabinet', floorLamp: 'Floor lamp', deskLamp: 'Desk lamp', ceilingLight: 'Ceiling light', wallSconce: 'Wall sconce', stringLights: 'String lights', lantern: 'Lantern', block: 'Block', jumpPad: 'Jump pad', typewriter: 'Typewriter' })[o.data.kind] || 'Furniture';
   if (o.type === 'whiteboard') return o.data.mount === 'stand' ? 'Whiteboard (stand)' : 'Whiteboard (wall)';
-  if (o.type === 'model') return (o.data.tank || o.data.tags?.includes('tank')) ? 'Tank' : 'Model';
+  if (o.type === 'model') {
+    const kind = (o.data.tank || o.data.tags?.includes('tank')) ? 'Tank' : 'Model';
+    return o.data.locked ? kind + ' 🔒' : kind;
+  }
   return TYPE_LABEL[o.type] || `Unknown "${o.type}"`;
 }
 
@@ -67,9 +70,14 @@ export function updateHover() {
       hint = `${n} card${n === 1 ? '' : 's'} · ${K('interact')} open · ${carry} · ${menu}`;
     }
     else if (rec.lamp) hint = `${o.data.light.on ? 'On' : 'Off'} · ${K('carry').toLowerCase()} to toggle · ${K('build')} to edit`;
-    else if (o.type === 'model') hint = (o.data.tank || o.data.tags?.includes('tank'))
-      ? `${K('interact')} paint / armor · ${carry} · ${menu}`
-      : `${K('interact')} paint · ${carry} · ${menu}`;
+    else if (o.type === 'model') {
+      const lock = K('lockObject') || 'L';
+      hint = o.data.locked
+        ? `Locked · ${lock} unlock · ${K('interact')} paint · ${menu}`
+        : ((o.data.tank || o.data.tags?.includes('tank'))
+          ? `${K('interact')} paint / armor · ${carry} · ${lock} lock · ${menu}`
+          : `${K('interact')} paint · ${carry} · ${lock} lock · ${menu}`);
+    }
     else if (o.type === 'furniture' && o.data.kind === 'typewriter') hint = `${K('interact')} type · hold ${K('carry').toLowerCase()} carry · ${menu}`;
     else if (o.type === 'furniture') hint = `${K('build')} build mode to edit`;
     else if (rec.unknown) hint = 'Object type from a newer version (kept as-is)';
@@ -120,6 +128,10 @@ export function toggleLamp(rec, on) {
 }
 
 export function startCarry(rec) {
+  if (rec?.obj.type === 'model' && rec.obj.data.locked) {
+    toast('Locked — press L to unlock', { kind: 'warn' });
+    return;
+  }
   select(null);
   if (app.mode === 'typewriter') app._closeTypewriter?.(true);
   // cancel tweens of this rec
@@ -434,6 +446,7 @@ export function openContextMenu(rec, x, y) {
   const o = rec.obj;
   if (['paper', 'whiteboard', 'image', 'flashcards', 'model'].includes(o.type) || (o.type === 'furniture' && o.data.kind === 'typewriter')) item(o.type === 'furniture' ? 'Type (E)' : (o.type === 'model' ? 'Paint (E)' : 'Open (E)'), () => app.ui.openObject(rec));
   if (o.type === 'model' && (o.data.tank || o.data.tags?.includes('tank'))) item('Armor calc…', () => app.ui.openObject(rec, { tab: 'armor' }));
+  if (o.type === 'model') item(o.data.locked ? 'Unlock (L)' : 'Lock (L)', () => setModelLocked(rec, !o.data.locked));
   if (rec.lamp) item(o.data.light.on ? 'Turn off' : 'Turn on', () => toggleLamp(rec));
   item('Rename…', () => rename(rec));
   if (o.type !== 'furniture' && !(o.type === 'whiteboard' && o.data.mount === 'wall') && o.type !== 'pinboard') item('Duplicate', () => duplicate(o.id));
@@ -444,6 +457,14 @@ export function openContextMenu(rec, x, y) {
   show('ctxMenu');
   app.mode = 'menu';
 }
+export function toggleModelLock(rec) {
+  if (!rec || rec.obj.type !== 'model') return false;
+  if (!canEdit(toast)) return false;
+  const on = setModelLocked(rec, !rec.obj.data.locked);
+  toast(on ? `Locked "${rec.obj.title}"` : `Unlocked "${rec.obj.title}"`);
+  return on;
+}
+
 export function closeContextMenu(resume) {
   if (!$('ctxMenu').classList.contains('hidden')) { show('ctxMenu', false); app.mode = 'walk'; if (resume) app.ui.resumeWalk(); }
 }

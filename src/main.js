@@ -22,6 +22,8 @@ import { initSearch, openSearch, closeSearch, searchState, updateOffscreenArrow,
 import { initBuild, enterBuild, exitBuild, updateBuild, buildKey, buildApi, renderPanel, selectIds, focus as buildFocus } from './ui/build.js';
 import { initImageDrop, placeImageFiles, imageDropApi } from './ui/imageDrop.js';
 import { initModelStudio, openModelStudio, closeModelStudio, updateModelStudio, modelStudioKey, modelStudioApi } from './ui/modelStudio.js';
+import { stepModelPhysics, stepModelPhysicsFor, setModelPhysics, modelPhysicsState, modelPhysicsApi, wakeModel } from './world/modelPhysics.js';
+import { applyModelScale, modelSizeReadout, clampScaleMul } from './ui/models.js';
 import { modelsApi } from './ui/models.js';
 import { armorApi } from './ui/armor.js';
 import * as S from './saveio.js';
@@ -33,7 +35,7 @@ import { initControls, renderControls, renderHelp, controlsApi } from './ui/cont
 import { worldUndo, worldRedo, worldHistoryState, clearWorldHistory } from './ui/worldHistory.js';
 import { initColorPicker, colorPickerApi } from './ui/colorPicker.js';
 import { registerDocFonts, loadBundledFonts, fontsApi } from './ui/fonts.js';
-import { refreshPaper } from './world/objects.js';
+import { refreshPaper, setModelLocked, storeTransform } from './world/objects.js';
 
 // ---------- renderer / scene ----------
 const canvas = $('view');
@@ -253,6 +255,11 @@ function runAction(id, e) {
     case 'help': openHelp(true); return true;
     case 'save': S.autosaveNow(); toast('Saved'); return true;
     case 'contextMenu': if (app.hover) contextMenuForHover(); return true;
+    case 'lockObject': {
+      const rec = app.hover || I.getSelected();
+      if (rec && rec.obj.type === 'model') I.toggleModelLock(rec);
+      return true;
+    }
   }
   return false;
 }
@@ -368,6 +375,10 @@ function applySettingsUI() {
   $('setQuality').value = s.quality; $('setPreset').value = s.lighting.preset; $('setShadows').checked = !!s.lighting.shadows;
   $('setFps').checked = !!s.showFps; $('setSnap').checked = !!(s.build?.grid ?? s.snap);
   if ($('setSurfaceSnap')) $('setSurfaceSnap').checked = s.build?.surface !== false;
+  if ($('setModelPhysics')) {
+    s.physics = s.physics || { enabled: true, gravity: 9.8 };
+    $('setModelPhysics').checked = s.physics.enabled !== false;
+  }
   const perf = s.performance || (s.performance = { culling: true, maxLights: null, pixelRatioCap: 1.5, adaptiveRes: true });
   $('setCulling').checked = perf.culling !== false;
   $('setMaxLights').value = perf.maxLights == null ? '' : String(perf.maxLights);
@@ -396,6 +407,7 @@ $('setPixelCap').oninput = () => setS((s) => { s.performance = s.performance || 
 $('setAdaptive').onchange = () => setS((s) => { s.performance = s.performance || {}; s.performance.adaptiveRes = $('setAdaptive').checked; resize(); });
 $('setSnap').onchange = () => setS((s) => { s.build = s.build || {}; s.build.grid = $('setSnap').checked; s.snap = s.build.grid; if (app.mode === 'build') app.ui?.syncSnapUi?.(); });
 if ($('setSurfaceSnap')) $('setSurfaceSnap').onchange = () => setS((s) => { s.build = s.build || {}; s.build.surface = $('setSurfaceSnap').checked; if (app.mode === 'build') app.ui?.syncSnapUi?.(); });
+if ($('setModelPhysics')) $('setModelPhysics').onchange = () => setS((s) => { s.physics = s.physics || { enabled: true, gravity: 9.8 }; s.physics.enabled = $('setModelPhysics').checked; requestRender(); });
 $('setAmbient').oninput = () => { const r = app.doc.rooms.find((x) => x.id === app.currentRoomId); if (r) { r.ambient.level = +$('setAmbient').value; markDirty('room'); } };
 $('setAmbientColor').oninput = () => { const r = app.doc.rooms.find((x) => x.id === app.currentRoomId); if (r) { r.ambient.color = $('setAmbientColor').value; markDirty('room'); } };
 $('btnFullscreen').onclick = async () => {
@@ -427,11 +439,12 @@ function tick() {
     const fovT = app.doc.settings.fov;
     if (Math.abs(camera.fov - fovT) > 0.01 && app.mode !== 'build') { camera.fov = fovT; camera.updateProjectionMatrix(); requestRender(); }
     if (app.locked || app.mode !== 'walk') show('lockHint', false);
-    if (app.mode !== 'build' && !isTypewriterBusy()) syncCamera();
-    else if (app.mode === 'build') updateBuild();
+    if (app.mode === 'build') updateBuild();
     else if (app.mode === 'model') updateModelStudio();
+    else if (!isTypewriterBusy()) syncCamera();
     updateTypewriter(dt);
     I.tickPress(); I.updateCarry(dt); I.updateTweens(dt);
+    if (app.mode === 'walk' && stepModelPhysics(dt)) requestRender();
     if (app.mode === 'walk' && frame % 2 === 0) I.updateHover();
     if (app.mode !== 'walk') { show('tooltip', false); }
     show('crosshair', app.mode === 'walk' && app.locked);
@@ -590,6 +603,7 @@ window.__lobby = {
   modelStudio: modelStudioApi,
   models: modelsApi,
   armor: armorApi,
+  modelPhysics: modelPhysicsApi,
   whenModelReady: async (id) => { const rec = recOf(id); if (rec?.modelReady) await rec.modelReady; return rec?.obj?.id || id; },
   sampleModelColor(id) {
     const rec = recOf(id); const col = rec?.modelMesh?.geometry?.getAttribute('color');
@@ -606,6 +620,55 @@ window.__lobby = {
     markDirty('tank');
     return !!rec.obj.data.tank;
   },
+  setModelScale(id, mul) {
+    const rec = recOf(id); if (!rec?.obj || rec.obj.type !== 'model') return null;
+    rec.obj.data.scaleMul = clampScaleMul(mul);
+    applyModelScale(rec);
+    try { rebuildColliders(); } catch {}
+    markDirty('model-scale');
+    requestRender();
+    return this.modelSize(id);
+  },
+  modelSize(id) {
+    const rec = recOf(id); if (!rec?.obj) return null;
+    const r = modelSizeReadout(rec.obj.data);
+    return { ...r, scaleMul: rec.obj.data.scaleMul ?? 1, collide: rec.collide ? { ...rec.collide } : null, rootScale: rec.root.scale.x };
+  },
+  setModelPose(id, pose = {}) {
+    const rec = recOf(id); if (!rec) return null;
+    const p = rec.root.position;
+    if (pose.x != null) p.x = +pose.x;
+    if (pose.y != null) p.y = +pose.y;
+    if (pose.z != null) p.z = +pose.z;
+    if (pose.yaw != null) rec.root.rotation.y = +pose.yaw;
+    rec.root.updateMatrixWorld(true);
+    storeTransform(rec);
+    try { rebuildColliders(); } catch {}
+    if (rec.phys) { rec.phys.vel?.set?.(0, 0, 0); rec.phys.sleep = false; rec.phys.still = 0; }
+    requestRender();
+    return { x: p.x, y: p.y, z: p.z };
+  },
+  setModelLocked(id, on) {
+    const rec = recOf(id); if (!rec) return false;
+    return setModelLocked(rec, on);
+  },
+  setModelPhysics(id, on) {
+    const rec = recOf(id); if (!rec) return false;
+    return setModelPhysics(rec, on);
+  },
+  setPhysicsEnabled(on) {
+    app.doc.settings.physics = app.doc.settings.physics || { enabled: true, gravity: 9.8 };
+    app.doc.settings.physics.enabled = !!on;
+    markDirty('settings');
+    return app.doc.settings.physics.enabled;
+  },
+  stepPhysics(seconds, dt) {
+    return stepModelPhysicsFor(seconds, dt ?? 1 / 60);
+  },
+  modelBody(id) {
+    return modelPhysicsState(recOf(id));
+  },
+  wakeModel(id) { const rec = recOf(id); if (rec) wakeModel(rec); },
   async importModel(file, pose) {
     const { importModelFile } = await import('./ui/models.js');
     const r = await importModelFile(file);
