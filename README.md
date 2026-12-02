@@ -114,6 +114,10 @@ F3 is a profiler (FPS, frame-time graph, per-system CPU, draw calls, triangles, 
 
 Build mode can create rooms (drag a rectangle or type W × D × H), resize, move and delete them with undo, and cut doorways (snapped to shared walls) and windows. Each room has a name and floor / wall / ceiling colors. Colliders, room culling, lighting and surface snap update with the new rooms. A top-down orthographic plan view is available. Saves stay on schema v2 (additive `ceilingColor` and `windows`).
 
+## App 0.8.1
+
+A wall can border several rooms (a hallway with rooms side by side, an L-shaped arrangement, partial overlaps). Every neighbour is tracked with its own shared segment (`src/world/adjacency.js`). A doorway connects to the room actually behind its exact span: the mate is cut in that room at that room's own offset. A doorway that would cross into the next room, or run past the end of the shared segment, is slid inside the one room behind its centre (and narrowed if it must); a click with no room behind it, or a segment under 0.9 m, is rejected with a message. Moving or resizing a room re-resolves its connections: stale mates are removed from the neighbours, doorways keep their world position on resize, and a fresh mate is cut in whichever room now backs each doorway. Deleting a room removes only its own mates. Culling portals keep every room behind an opening. Plan view draws doorways (green) and windows (blue).
+
 ## Releases
 
 Approved versions get a git tag (for example `v0.7.6`). `index.html` on `main` is the live build, and GitHub Pages serves it from the repository root.

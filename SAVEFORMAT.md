@@ -202,3 +202,8 @@ No schema version bump. `settings.build` is an optional object with `grid` (bool
 ## Additions in app 0.8.0 (still schema version 2, additive only)
 
 No schema version bump. Room `layout` may include `ceilingColor` (hex, default `#f7f5f0`) and `windows` (array of `{ wall, offset, width, height, sill }`). Missing fields are filled on load; older saves without them keep working. Settings may include `performance.qualityPreset` (`auto` | `low` | `medium` | `high` | `ultra`), which is the bundled quality preset (pixel-ratio cap, adaptive resolution, shadows). `settings.quality` may also be `ultra`. Unknown fields are still preserved. Door and window openings may include an additive `id` so a pair of mated openings can be deleted together. A legacy singular `layout.door` or `layout.window` is normalized into the `doors` / `windows` array.
+
+
+## Notes for app 0.8.1 (no format change)
+
+No new fields. A door or window that faces another room is a **mate pair**: the two openings sit on opposite walls, line up in world space (centre and width within 0.15 m), and lie inside the segment the two rooms share. New pairs get the same `id` on both sides, but saves from before that (the default Lobby / Studio / Archive doors, or any opening with independent ids) pair by geometry, so nothing is rewritten on load. A wall may border several rooms, each over its own segment; every opening is mated with the room behind it, at that room's own `offset` (measured from that room's wall center).
