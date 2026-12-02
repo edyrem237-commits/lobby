@@ -192,3 +192,7 @@ Text layers may include `font` (a catalog id such as `"georgia"`, `"inter"`, or 
 Paper `data.font` is an optional default font id. Individual characters may also carry a Tiptap mark `{ "type": "fontFamily", "attrs": { "font": "<css family>" } }`. Missing means the app default (system UI).
 
 Font files the user imports are regular entries in `assets` with `kind: "font"`, `mime` like `font/woff2`, optional `family`, `bytes` (base64), `hash`, and `width`/`height` of 0. Text layers and paper marks refer to them by `"user:<id>"` or the family name. The app also caches the binary in IndexedDB under `font:<hash>` (same `lobby` / `kv` store as oversized autosaves). Bundled faces (Inter, Lora, JetBrains Mono, Caveat) are compiled into the app and are not saved as assets.
+
+## Additions in app 0.7.8 (still schema version 2, additive only)
+
+No schema version bump. `settings.build` is an optional object with `grid` (boolean), `gridSize` (meters, default 0.25), `rotateStep` (degrees, default 15), `surface` (boolean), and `surfaceThreshold` (meters, default 0.15). Missing object is filled on load. `settings.snap` stays as a boolean mirror of `settings.build.grid` so older app versions still see a snap flag. If a pre-0.7.8 save had `snap: false` and no `settings.build`, load keeps grid snap off.

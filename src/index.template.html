@@ -78,7 +78,8 @@
       <label>Field of view <input type="range" id="setFov" min="55" max="105" step="1"><span id="setFovVal"></span></label>
       <label>Time of day <select id="setPreset"><option value="day">Day</option><option value="evening">Evening</option><option value="night">Night</option></select></label>
       <label>Room ambient (<span id="setRoomName"></span>) <input type="range" id="setAmbient" min="0" max="1.5" step="0.05"> <input type="color" id="setAmbientColor"></label>
-      <label><input type="checkbox" id="setSnap"> Build mode grid snap (5 cm)</label>
+      <label><input type="checkbox" id="setSnap"> Build mode grid snap (0.25 m, 15° rotation)</label>
+      <label><input type="checkbox" id="setSurfaceSnap"> Build mode surface snap (floors, walls, edges)</label>
       <div class="row">
         <button id="btnFullscreen" title="Fullscreen with Keyboard Lock (Chromium) so Ctrl+W and similar shortcuts go to the app">Fullscreen + key lock</button>
         <button id="btnSaveFile">Autosave to a file…</button>
@@ -251,13 +252,13 @@
 
   <aside id="catalog" class="hidden"><h3>Catalog</h3><div id="catalogItems"></div><p class="small">Click to place at the view center.</p></aside>
   <aside id="buildPanel" class="hidden"></aside>
-  <div id="buildHint" class="hidden">Build mode · click select · Shift-click multi · drag move · R/Shift+R rotate · Ctrl+D duplicate · Del delete · B to walk</div>
+  <div id="buildHint" class="hidden">Build mode · click select · Shift-click multi · drag move · R rotate · G grid snap · U surface snap · Alt bypass · B to walk</div>
 
   <div id="ctxMenu" class="hidden"></div>
   <div id="renameBox" class="overlay hidden"><div class="card"><h3>Rename</h3><input id="renameInput"><div class="row"><span class="spacer"></span><button data-close="renameBox">Cancel</button><button id="renameOk" class="primary">OK</button></div></div></div>
   <div id="toasts"></div>
   <div id="fade"></div>
-  <div id="dropZone" class="hidden"><div>Drop images to import</div></div>
+  <div id="dropZone" class="hidden"><div>Drop images — a preview shows where they will land</div></div>
   <input type="file" id="fileImage" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
   <input type="file" id="fileSave" accept=".json,application/json" hidden>
 </div>

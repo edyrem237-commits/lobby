@@ -14,6 +14,7 @@ import { parseLength, uid, nowISO, deepClone, escapeHTML } from '../util.js';
 import { typeLabel, duplicate } from '../interact.js';
 import { updateRoom } from '../player.js';
 import { pressActions } from '../input/input.js';
+import { snapPosition, snapYaw, buildSettings, setBuildSnap, toggleGridSnap, toggleSurfaceSnap, syncGridVisual, showSnapHint, clearSnapHint, disposeSnapVisuals, worldAABB } from './snap.js';
 
 const B = { controls: null, sel: [], outlines: new Map(), drag: null, down: null };
 const ray = new THREE.Raycaster();
@@ -26,6 +27,7 @@ export function initBuild() {
   window.addEventListener('pointerup', onUp);
   // catalog
   const box = $('catalogItems'); box.innerHTML = '';
+  const snapBox = document.createElement('div'); snapBox.id = 'catalogSnap'; box.appendChild(snapBox);
   const group = (title, kinds) => {
     const h = document.createElement('h4'); h.textContent = title; box.appendChild(h);
     for (const k of kinds) { const b = document.createElement('button'); b.textContent = '＋ ' + KIND_LABEL[k]; b.dataset.kind = k; b.onclick = () => placeFromCatalog(k); box.appendChild(b); }
@@ -34,7 +36,41 @@ export function initBuild() {
   group('Lights', LAMP_KINDS);
   const h = document.createElement('h4'); h.textContent = 'Boards & papers'; box.appendChild(h);
   for (const [label, fn] of [['＋ Whiteboard (stand)', () => placeSpecial('stand')], ['＋ Pinboard', () => placeSpecial('pinboard')], ['＋ Paper', () => placeSpecial('paper')], ['＋ Flashcards', () => placeSpecial('flashcards')]]) { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; box.appendChild(b); }
+  if (app.ui) app.ui.syncSnapUi = syncSnapUi;
+  syncSnapUi();
 }
+
+function snapToggle(id, label, checked, onChange) {
+  const lab = document.createElement('label'); lab.className = 'snapToggle';
+  const inp = document.createElement('input'); inp.type = 'checkbox'; inp.id = id; inp.checked = checked; inp.onchange = onChange;
+  lab.append(inp, document.createTextNode(' ' + label));
+  return lab;
+}
+
+export function syncSnapUi() {
+  const b = buildSettings();
+  const box = $('catalogSnap');
+  if (box && !box.dataset.ready) {
+    box.dataset.ready = '1';
+    box.append(
+      document.createElement('h4'),
+    );
+    box.querySelector('h4').textContent = 'Snapping';
+    box.appendChild(snapToggle('buildSnapGrid', 'Grid (G)', b.grid, () => { toggleGridSnap(); syncSnapUi(); }));
+    box.appendChild(snapToggle('buildSnapSurface', 'Surfaces (U)', b.surface, () => { toggleSurfaceSnap(); syncSnapUi(); }));
+  }
+  const g = $('buildSnapGrid'), s = $('buildSnapSurface');
+  if (g) g.checked = !!b.grid;
+  if (s) s.checked = !!b.surface;
+  const setG = $('setSnap'), setS = $('setSurfaceSnap');
+  if (setG) setG.checked = !!b.grid;
+  if (setS) setS.checked = !!b.surface;
+  const hint = $('buildHint');
+  if (hint) hint.textContent = `Build mode · drag move · R rotate · G grid snap${b.grid ? ' on' : ''} · U surface snap${b.surface ? ' on' : ''} · Alt bypass · B to walk`;
+  syncGridVisual();
+  requestRender();
+}
+
 
 export const inBuild = () => app.mode === 'build';
 
@@ -58,6 +94,7 @@ export function enterBuild() {
   B.controls.update();
   renderPanel();
   $('btnBuild').classList.add('on');
+  syncSnapUi();
 }
 
 export function exitBuild() {
@@ -69,6 +106,8 @@ export function exitBuild() {
   app.mode = 'walk';
   syncCamera();
   $('btnBuild').classList.remove('on');
+  disposeSnapVisuals();
+  clearSnapHint();
   app.ui.resumeWalk();
 }
 
@@ -141,10 +180,18 @@ function onMove(e) {
   let dx = p.x - B.drag.p0.x, dz = p.z - B.drag.p0.z;
   if (Math.hypot(e.clientX - B.down.x, e.clientY - B.down.y) < 3 && !B.drag.moved) return;
   B.drag.moved = true;
-  const snap = app.doc.settings.snap && !e.altKey;
   const first = B.drag.orig[0];
-  if (snap && first) { const s = 0.05; dx = Math.round((first.pos.x + dx) / s) * s - first.pos.x; dz = Math.round((first.pos.z + dz) / s) * s - first.pos.z; }
-  for (const o of B.drag.orig) { o.r.root.position.set(o.pos.x + dx, o.pos.y, o.pos.z + dz); o.r.root.updateMatrixWorld(true); if (o.r.lamp) refreshLamp(o.r); }
+  let dy = 0;
+  if (first) {
+    const excludeIds = B.drag.orig.map((o) => o.r.obj.id);
+    const snapped = snapPosition(first.r, first.pos.x + dx, first.pos.y, first.pos.z + dz, { excludeIds, bypass: e.altKey });
+    dx = snapped.x - first.pos.x;
+    dy = snapped.y - first.pos.y;
+    dz = snapped.z - first.pos.z;
+    showSnapHint(first.r, snapped);
+  }
+  for (const o of B.drag.orig) { o.r.root.position.set(o.pos.x + dx, o.pos.y + dy, o.pos.z + dz); o.r.root.updateMatrixWorld(true); if (o.r.lamp) refreshLamp(o.r); }
+  requestRender();
 }
 function onUp(e) {
   if (app.mode !== 'build') return;
@@ -152,6 +199,7 @@ function onUp(e) {
   const d = B.down; B.down = null;
   if (B.drag) {
     const drag = B.drag; B.drag = null;
+    clearSnapHint();
     if (drag.moved) { commitMoves(drag.orig.map((o) => o.r)); }
     return;
   }
@@ -176,7 +224,9 @@ export function rotateSelection(deg) {
   const recs = selRecs();
   for (const r of recs) {
     const rot = r.obj.transform.rotation;
-    rot[1] = Math.round((((rot[1] || 0) + (deg * Math.PI) / 180) % (Math.PI * 2)) * 10000) / 10000;
+    let yaw = (rot[1] || 0) + (deg * Math.PI) / 180;
+    yaw = snapYaw(yaw);
+    rot[1] = Math.round((yaw % (Math.PI * 2)) * 10000) / 10000;
     r.root.rotation.set(rot[0], rot[1], rot[2], 'YXZ'); r.root.updateMatrixWorld(true);
   }
   commitMoves(recs);
@@ -212,6 +262,8 @@ export function buildKey(e) {
       case 'redo': e.preventDefault(); worldRedo(); return true;
       case 'focus': if (B.sel.length) focus(app.objects.get(B.sel[0])); return true;
       case 'selectAll': e.preventDefault(); selectIds([...app.objects.values()].filter((r) => r.obj.roomId === app.currentRoomId && r.obj.type === 'furniture').map((r) => r.obj.id)); return true;
+      case 'snapGrid': e.preventDefault(); toggleGridSnap(); syncSnapUi(); return true;
+      case 'snapSurface': e.preventDefault(); toggleSurfaceSnap(); syncSnapUi(); return true;
     }
   }
   return false;
@@ -232,7 +284,8 @@ function viewCenterFloor() {
   const L = room.layout;
   t.x = Math.min(Math.max(t.x, L.x - L.width / 2 + 0.6), L.x + L.width / 2 - 0.6);
   t.z = Math.min(Math.max(t.z, L.z - L.depth / 2 + 0.6), L.z + L.depth / 2 - 0.6);
-  const s = 0.05; t.x = Math.round(t.x / s) * s; t.z = Math.round(t.z / s) * s;
+  const b = buildSettings();
+  if (b.grid) { const s = b.gridSize; t.x = Math.round(t.x / s) * s; t.z = Math.round(t.z / s) * s; }
   return { t, room };
 }
 function nextTitle(base) { let n = 1; while (app.doc.objects.some((o) => o.title === `${base} ${n}`)) n++; return `${base} ${n}`; }
@@ -263,6 +316,7 @@ export function placeFromCatalog(kind) {
   const now = nowISO();
   const obj = { id: uid('fur'), type: 'furniture', title: nextTitle(KIND_LABEL[kind]), roomId: room.id, createdAt: now, editedAt: now, transform: { position: [t.x, y, t.z], rotation: [0, 0, 0] }, data: { kind, ...d } };
   const rec = addObject(obj);
+  applyPlaceSnap(rec);
   markDirty('build-add'); selectIds([obj.id]);
   return rec;
 }
@@ -275,7 +329,19 @@ function placeSpecial(what) {
   else if (what === 'flashcards') obj = { id: uid('dek'), type: 'flashcards', title: nextTitle('Flashcards'), data: defaultFlashcardsData(), transform: { position: [t.x, 0.0025, t.z], rotation: [-Math.PI / 2, 0, 0] } };
   else obj = { id: uid('pap'), type: 'paper', title: nextTitle('Paper'), data: { bodyFormat: 'tiptap-json/1', body: { type: 'doc', content: [{ type: 'paragraph' }] }, color: '#fffdf6', size: [0.32, 0.42] }, transform: { position: [t.x, 0.0025, t.z], rotation: [-Math.PI / 2, 0, 0] } };
   Object.assign(obj, { roomId: room.id, createdAt: now, editedAt: now });
-  addObject(obj); markDirty('build-add'); selectIds([obj.id]);
+  const rec = addObject(obj);
+  applyPlaceSnap(rec);
+  markDirty('build-add'); selectIds([obj.id]);
+}
+
+function applyPlaceSnap(rec) {
+  if (!rec) return;
+  const p = rec.root.position;
+  const snapped = snapPosition(rec, p.x, p.y, p.z, { excludeIds: [rec.obj.id] });
+  rec.root.position.set(snapped.x, snapped.y, snapped.z);
+  rec.root.updateMatrixWorld(true);
+  storeTransform(rec);
+  updateRoomId(rec);
 }
 
 // ---------- panel ----------
@@ -419,4 +485,32 @@ function rebuildRoomMesh(room) {
   rebuildColliders(); markDirty('room');
 }
 
-export const buildApi = { cameraDistance: () => (B.controls ? app.camera.position.distanceTo(B.controls.target) : null), selectIds, moveSelectionBy, rotateSelection, placeFromCatalog, selection: buildSelection, focus, isLampKind };
+export const buildApi = {
+  cameraDistance: () => (B.controls ? app.camera.position.distanceTo(B.controls.target) : null),
+  selectIds, moveSelectionBy, rotateSelection, placeFromCatalog, selection: buildSelection, focus, isLampKind,
+  snap: buildSettings,
+  setSnap: (partial) => { const b = setBuildSnap(partial); syncSnapUi(); return b; },
+  snapPosition,
+  snapAt: (id, x, y, z, opts) => {
+    const rec = app.objects.get(id);
+    if (!rec) return null;
+    return snapPosition(rec, x, y, z, opts);
+  },
+  applySnapAt: (id, x, y, z, opts) => {
+    const rec = app.objects.get(id);
+    if (!rec) return null;
+    const s = snapPosition(rec, x, y, z, opts);
+    rec.root.position.set(s.x, s.y, s.z);
+    rec.root.updateMatrixWorld(true);
+    storeTransform(rec);
+    return s;
+  },
+  showHint: (id, result) => { showSnapHint(app.objects.get(id), result); requestRender(); },
+  aabb: (id, pos) => {
+    const rec = app.objects.get(id);
+    if (!rec) return null;
+    const b = worldAABB(rec, pos);
+    return { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
+  },
+  syncSnapUi,
+};

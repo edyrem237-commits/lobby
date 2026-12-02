@@ -224,7 +224,43 @@ export function computeDrop(rec, fromPos = rec.root.position.clone()) {
   const y = dh[0] ? dh[0].point.y : 0;
   return { pos: new THREE.Vector3(fromPos.x, y + 0.0025, fromPos.z), quat: flatQuat() };
 }
-const flatQuat = () => new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, player.yaw, 0, 'YXZ'));
+const flatQuat = (yaw = player.yaw) => new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, yaw, 0, 'YXZ'));
+
+/** World pose for a paper-like image/paper card along an existing ray (drop ghost, paste, carry). */
+export function landingFromRay(ray, { excludeId = null, yaw = player.yaw } = {}) {
+  const hits = ray.intersectObjects(hitTargets(excludeId), false).filter((h) => h.object.visible && !h.object.userData.ceiling);
+  const h = hits[0];
+  const halfH = 0.15;
+  if (h) {
+    const n = worldNormal(h);
+    if (Math.abs(n.y) < 0.35) {
+      const pos = h.point.clone().addScaledVector(n, 0.005);
+      pos.y = Math.max(pos.y, halfH + 0.02);
+      return { pos, quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.atan2(n.x, n.z), 0, 'YXZ')), hit: h, kind: 'wall' };
+    }
+    if (n.y > 0.6) return { pos: h.point.clone().add(new THREE.Vector3(0, 0.0025, 0)), quat: flatQuat(yaw), hit: h, kind: 'surface' };
+  }
+  const p = new THREE.Vector3();
+  if (ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p)) {
+    return { pos: new THREE.Vector3(p.x, 0.0025, p.z), quat: flatQuat(yaw), hit: null, kind: 'floor' };
+  }
+  return null;
+}
+
+export function landingFromClient(clientX, clientY, opts = {}) {
+  const r = app.renderer.domElement.getBoundingClientRect();
+  const v = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  app.camera.updateMatrixWorld();
+  const r2 = new THREE.Raycaster();
+  r2.setFromCamera(v, app.camera);
+  r2.far = 40;
+  return landingFromRay(r2, opts);
+}
+
+export function landingFromCrosshair(opts = {}) {
+  crosshairRay(); ray.far = 8;
+  return landingFromRay(ray, opts);
+}
 
 function collidesExcept(x, z, r, id) {
   const saved = app.colliders; app.colliders = saved.filter((c) => c.objectId !== id);
@@ -282,12 +318,23 @@ export function newDeck(title) {
   return spawnInFront({ id: uid('dek'), type: 'flashcards', title: title || `Flashcards ${n}`, roomId: app.currentRoomId, createdAt: now, editedAt: now, transform: { position: [0, 0, 0], rotation: [0, 0, 0] }, data: defaultFlashcardsData() });
 }
 
-export function newImageCard(asset) {
+export function newImageCard(asset, pose = null) {
   if (!canEdit(toast)) return null;
   const now = nowISO();
-  const maxS = 0.45, ar = asset.width / asset.height;
+  const maxS = 0.45, ar = asset.width / Math.max(1, asset.height);
   const size = ar >= 1 ? [maxS, Math.round((maxS / ar) * 1000) / 1000] : [Math.round(maxS * ar * 1000) / 1000, maxS];
-  return spawnInFront({ id: uid('imc'), type: 'image', title: asset.name.replace(/\.[a-z0-9]+$/i, '') || 'Image', roomId: app.currentRoomId, createdAt: now, editedAt: now, transform: { position: [0, 0, 0], rotation: [0, 0, 0] }, data: { assetId: asset.id, caption: '', size } });
+  const obj = { id: uid('imc'), type: 'image', title: asset.name.replace(/\.[a-z0-9]+$/i, '') || 'Image', roomId: app.currentRoomId, createdAt: now, editedAt: now, transform: { position: [0, 0, 0], rotation: [0, 0, 0] }, data: { assetId: asset.id, caption: '', size } };
+  if (pose?.pos) {
+    const rec = addObject(obj);
+    rec.root.position.copy(pose.pos);
+    rec.root.quaternion.copy(pose.quat || flatQuat());
+    rec.root.updateMatrixWorld(true);
+    storeTransform(rec); updateRoomId(rec);
+    if (rec.collide) rebuildColliders();
+    markDirty('create');
+    return rec;
+  }
+  return spawnInFront(obj);
 }
 
 export function deleteWithUndo(id) {

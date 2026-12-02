@@ -926,6 +926,7 @@ await test('build mode: select (mouse), drag move, Shift-click multi, math size 
   await page.keyboard.press('KeyB');
   await page.waitForTimeout(500);
   assert((await L(page, () => window.__lobby.state().mode)) === 'build', 'in build mode');
+  await L(page, () => window.__lobby.build.setSnap({ grid: true, surface: false }));
   const id = await idByTitle(page, 'Desk 2');
   const p0 = (await L(page, () => window.__lobby.byTitle('Desk 2'))).transform.position;
   const sp = await L(page, (id) => window.__lobby.screenPos(id), id);
@@ -937,7 +938,7 @@ await test('build mode: select (mouse), drag move, Shift-click multi, math size 
   assert(Math.hypot(p1[0] - p0[0], p1[2] - p0[2]) > 0.3, `moved by drag (${p0} -> ${p1})`);
   const rl = (await L(page, () => window.__lobby.byTitle('Reading list'))).transform.position;
   assert(Math.abs(rl[0] - (2.4 + p1[0] - p0[0])) < 0.01, 'paper on the desk moved with it');
-  assert(near((p1[0] * 20) % 1, 0, 1e-6) || near(Math.abs((p1[0] * 20) % 1), 1, 1e-6), 'snapped to 5 cm');
+  assert(near((p1[0] * 4) % 1, 0, 1e-6) || near(Math.abs((p1[0] * 4) % 1), 1, 1e-6), 'snapped to 0.25 m grid');
   await page.evaluate(() => { document.getElementById('toasts').innerHTML = ''; }); await page.screenshot({ path: path.join(SHOTS, 'build-mode.png') });
   // size math input
   const w = page.locator('#buildPanel label:has-text("Size W H D") input').first();
@@ -2492,6 +2493,201 @@ await test('fonts: picker (system + bundled + import) applies, persists, and is 
   await p.context().close();
   return `catalog ${bundled.ids.length} faces, import + persist, shots/font-picker.png`;
 });
+
+
+await test('image drop/paste: ghost landing, place at cursor, offset multiples, toast non-images, leave editor paste alone', async () => {
+  const p = await newPage();
+  await L(p, () => window.__lobby.setPlayer(0, 1.2, 0, -0.85));
+  await p.waitForTimeout(400);
+  const aim = await L(p, () => {
+    const cv = document.querySelector('#view canvas') || document.querySelector('canvas');
+    const b = cv.getBoundingClientRect();
+    const x = b.left + b.width * 0.5, y = b.top + b.height * 0.62;
+    const landing = window.__lobby.imageDrop.landing(x, y);
+    const ghost = window.__lobby.imageDrop.show(x, y);
+    return { x, y, ghost, land: landing && { x: landing.pos.x, y: landing.pos.y, z: landing.pos.z, kind: landing.kind } };
+  });
+  assert(aim.ghost && aim.ghost.visible, 'ghost preview is visible while aiming');
+  assert(aim.land, 'landing pose exists under the cursor');
+  await p.waitForTimeout(200);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'image-drop-ghost.png') });
+  await L(p, () => window.__lobby.imageDrop.hide());
+
+  const before = await L(p, () => ({
+    images: window.__lobby.doc().objects.filter((o) => o.type === 'image').length,
+    assets: window.__lobby.doc().assets.length,
+  }));
+  const placed = await p.evaluate(async ({ x, y }) => {
+    const c1 = document.createElement('canvas'); c1.width = 80; c1.height = 50;
+    const g1 = c1.getContext('2d'); g1.fillStyle = '#c44'; g1.fillRect(0, 0, 80, 50);
+    const c2 = document.createElement('canvas'); c2.width = 60; c2.height = 60;
+    const g2 = c2.getContext('2d'); g2.fillStyle = '#4ac'; g2.fillRect(0, 0, 60, 60);
+    const blob1 = await new Promise((r) => c1.toBlob(r, 'image/png'));
+    const blob2 = await new Promise((r) => c2.toBlob(r, 'image/png'));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob1], 'drop-a.png', { type: 'image/png' }));
+    dt.items.add(new File([blob2], 'drop-b.png', { type: 'image/png' }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 1800));
+    const cards = window.__lobby.doc().objects.filter((o) => o.type === 'image' && (o.title === 'drop-a' || o.title === 'drop-b'));
+    return cards.map((o) => ({ title: o.title, pos: o.transform.position }));
+  }, { x: aim.x, y: aim.y });
+  assert(placed.length === 2, `dropped two image cards (got ${placed.length})`);
+  const dist0 = Math.hypot(placed[0].pos[0] - aim.land.x, placed[0].pos[2] - aim.land.z);
+  assert(dist0 < 0.08, `first card landed at the cursor (${dist0.toFixed(3)} m from landing)`);
+  const sep = Math.hypot(placed[1].pos[0] - placed[0].pos[0], placed[1].pos[2] - placed[0].pos[2]);
+  assert(sep > 0.1 && sep < 0.4, `second card is offset (${sep.toFixed(3)} m)`);
+
+  // paste at the crosshair
+  const pasteN = await p.evaluate(async () => {
+    const n0 = window.__lobby.doc().objects.filter((o) => o.type === 'image').length;
+    const c = document.createElement('canvas'); c.width = 40; c.height = 30;
+    c.getContext('2d').fillStyle = '#8c4'; c.getContext('2d').fillRect(0, 0, 40, 30);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const dt = new DataTransfer(); dt.items.add(new File([blob], 'paste-crosshair.png', { type: 'image/png' }));
+    window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 1500));
+    return window.__lobby.doc().objects.filter((o) => o.type === 'image').length - n0;
+  });
+  assert(pasteN === 1, 'Ctrl+V of a clipboard image created a card');
+
+  // non-image toast
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  const toast = await p.evaluate(async () => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Blob(['not an image'])], 'notes.txt', { type: 'text/plain' }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: 640, clientY: 400, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 400));
+    return document.getElementById('toasts').innerText;
+  });
+  assert(/not an image/i.test(toast), 'non-image drop shows a gentle toast: ' + toast);
+
+  // text paste in the paper editor must not spawn a world image
+  const paperId = await idByTitle(p, 'Welcome to the Lobby') || await idByTitle(p, 'Food') || await idByTitle(p, 'Reading list');
+  assert(paperId, 'a paper exists to type into');
+  await L(p, (id) => window.__lobby.open(id), paperId);
+  await p.waitForSelector('#paperBody .ProseMirror');
+  await p.click('#paperBody .ProseMirror');
+  const editor = await p.evaluate(async () => {
+    const n0 = window.__lobby.doc().objects.filter((o) => o.type === 'image').length;
+    const c = document.createElement('canvas'); c.width = 20; c.height = 20;
+    c.getContext('2d').fillRect(0, 0, 20, 20);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], 'should-not-place.png', { type: 'image/png' }));
+    dt.setData('text/plain', 'KEEP_TEXT_PASTE');
+    const el = document.querySelector('#paperBody .ProseMirror');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 800));
+    return {
+      images: window.__lobby.doc().objects.filter((o) => o.type === 'image').length - n0,
+      mode: window.__lobby.state().mode,
+    };
+  });
+  assert(editor.mode === 'paper', 'paper editor stayed open');
+  assert(editor.images === 0, 'image paste inside the editor did not place a world card');
+  await p.keyboard.type('KEEP_TEXT_PASTE');
+  const typed = await L(p, () => document.querySelector('#paperBody .ProseMirror').innerText);
+  assert(/KEEP_TEXT_PASTE/.test(typed), 'typing/paste in the paper body still works');
+  await p.keyboard.press('Escape');
+  noErrors(p, 'image drop');
+  await p.context().close();
+  return `ghost + 2 dropped (offset ${sep.toFixed(2)} m), paste, toast, editor-safe; shots/image-drop-ghost.png`;
+});
+
+await test('build snap toggles: 0.25 m grid, surface sit / wall / edge, G and U keys, settings persist', async () => {
+  const p = await newPage();
+  await L(p, () => window.__lobby.setPlayer(0, 0, 0, 0));
+  await L(p, () => window.__lobby.enterBuild());
+  await p.waitForTimeout(400);
+  const initial = await L(p, () => {
+    const s = window.__lobby.doc().settings;
+    const ui = {
+      grid: document.getElementById('buildSnapGrid')?.checked,
+      surface: document.getElementById('buildSnapSurface')?.checked,
+      setGrid: document.getElementById('setSnap')?.checked,
+      setSurface: document.getElementById('setSurfaceSnap')?.checked,
+    };
+    return { settings: s.build, snap: s.snap, ui, ver: s };
+  });
+  assert(initial.settings.grid === true && initial.settings.surface === true, 'defaults: both snaps on');
+  assert(initial.settings.gridSize === 0.25 && initial.settings.rotateStep === 15, '0.25 m grid, 15° rotate');
+  assert(initial.snap === true, 'settings.snap mirrors build.grid');
+  assert(initial.ui.grid && initial.ui.surface && initial.ui.setGrid && initial.ui.setSurface, 'catalog and settings checkboxes start on');
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'snap-grid.png') });
+
+  await p.keyboard.press('KeyG');
+  const afterG = await L(p, () => ({ grid: window.__lobby.doc().settings.build.grid, snap: window.__lobby.doc().settings.snap, ui: document.getElementById('buildSnapGrid').checked }));
+  assert(afterG.grid === false && afterG.snap === false && afterG.ui === false, 'G toggles grid snap off and persists');
+  await p.keyboard.press('KeyG');
+  await p.keyboard.press('KeyU');
+  const afterU = await L(p, () => ({ surface: window.__lobby.doc().settings.build.surface, ui: document.getElementById('buildSnapSurface').checked }));
+  assert(afterU.surface === false && afterU.ui === false, 'U toggles surface snap off and persists');
+  await p.keyboard.press('KeyU');
+
+  // grid-only: a freely chosen point rounds to 0.25 m on x and z
+  const chairId = await idByTitle(p, 'Chair 2') || await idByTitle(p, 'Chair 1');
+  assert(chairId, 'a chair exists');
+  const grid = await L(p, (id) => {
+    const r = window.__lobby.build.snapAt(id, 1.11, 0, 2.22, { grid: true, surface: false });
+    return r;
+  }, chairId);
+  assert(near(grid.x, 1.00) && near(grid.z, 2.25) && grid.kind === 'grid', `grid snap 1.11,2.22 -> ${grid.x},${grid.z} (${grid.kind})`);
+
+  // sit on the floor: lift the chair in y at a clear point, AABB bottom meets the floor
+  const sit = await L(p, (id) => {
+    const r = window.__lobby.build.snapAt(id, -1.8, 1.2, 1.8, { grid: false, surface: true });
+    const box = window.__lobby.build.aabb(id, { x: r.x, y: r.y, z: r.z });
+    return { r, box };
+  }, chairId);
+  assert(sit.r.kind === 'sit' || sit.r.kind === 'edge' || sit.r.kind === 'wall', `sit/surface kind (${sit.r.kind})`);
+  assert(Math.abs(sit.box.min.y) < 0.02, `chair AABB sits on the floor (min.y=${sit.box.min.y})`);
+
+  // Flush a freshly placed chair to a freshly placed desk, ignoring other furniture so a neighbor cannot win the threshold race.
+  await L(p, () => window.__lobby.build.setSnap({ grid: false, surface: false }));
+  const pair = await L(p, () => {
+    const desk = window.__lobby.build.placeFromCatalog('desk');
+    const chair = window.__lobby.build.placeFromCatalog('chair');
+    const deskId = desk.obj.id, chairId = chair.obj.id;
+    window.__lobby.build.applySnapAt(deskId, 1.5, 0, 2.4, { bypass: true });
+    const dbox = window.__lobby.build.aabb(deskId);
+    const cbox = window.__lobby.build.aabb(chairId);
+    const half = (cbox.max.x - cbox.min.x) / 2;
+    const targetX = dbox.min.x - half;
+    const z = 2.4;
+    const proposed = targetX + 0.08;
+    const ignore = window.__lobby.doc().objects.map((o) => o.id).filter((id) => id !== chairId && id !== deskId);
+    const r = window.__lobby.build.snapAt(chairId, proposed, 0, z, { grid: false, surface: true, excludeIds: ignore });
+    const box = window.__lobby.build.aabb(chairId, { x: r.x, y: r.y, z: r.z });
+    return { deskId, chairId, r, targetX, proposed, gap: box.max.x - dbox.min.x };
+  });
+  assert(pair.r.kind === 'edge', `edge snap kind (${pair.r.kind})`);
+  assert(Math.abs(pair.gap) < 0.02, `flush to desk edge (gap ${pair.gap}, kind ${pair.r.kind})`);
+
+  await L(p, ({ id, r }) => {
+    const s = window.__lobby.build.applySnapAt(id, r.x, r.y, r.z, { grid: false, surface: true });
+    window.__lobby.build.setSnap({ grid: false, surface: true });
+    window.__lobby.build.selectIds([id]);
+    window.__lobby.build.showHint(id, s);
+    return s;
+  }, { id: pair.chairId, r: pair.r });
+  await p.waitForTimeout(250);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'snap-surface.png') });
+
+  // schema stays at 2; exported settings.build is accepted
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  assert(exported.schemaVersion === 2, 'SCHEMA_VERSION stays 2');
+  assert(exported.settings.build && typeof exported.settings.build.grid === 'boolean', 'export includes settings.build');
+  assert(validateV2(exported), 'schema v2 accepts settings.build: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+
+  noErrors(p, 'build snap');
+  await p.context().close();
+  return `G/U toggles, grid ${grid.x},${grid.z}, ${pair.r.kind} flush; shots/snap-grid.png, shots/snap-surface.png`;
+});
+
 
 await browser.close(); server.close();
 const failed = results.filter((r) => !r.ok);
