@@ -56,6 +56,40 @@ export function lightingNeedsUpdate() {
   return L.settled === false; // true until the first updateLighting, then until ambient lerp finishes
 }
 
+/** Drop a deleted lamp from the real-light pool immediately so its disc on the floor does not linger. */
+export function bumpLighting() {
+  L.frame = 0;
+  L.settled = false;
+  L.shadowTick = 0;
+}
+
+/** Drop a deleted lamp from the real-light pool immediately so its disc on the floor does not linger. */
+export function releaseLamp(recOrId) {
+  const id = typeof recOrId === 'string' ? recOrId : recOrId?.obj?.id;
+  if (L.assigned?.length) {
+    L.assigned = L.assigned.map((r) => (r && (r === recOrId || r.obj?.id === id) ? null : r));
+  }
+  L.pool.forEach((p, i) => {
+    if (!L.assigned[i] || (id && L.assigned[i]?.obj?.id === id)) {
+      p.intensity = 0;
+      p.castShadow = false;
+      if (p.shadow) p.shadow.needsUpdate = true;
+    }
+  });
+  bumpLighting();
+}
+
+export function lampPoolState() {
+  return L.pool.map((p, i) => ({
+    i,
+    intensity: p.intensity,
+    x: p.position.x,
+    y: p.position.y,
+    z: p.position.z,
+    assigned: L.assigned[i]?.obj?.id || null,
+  }));
+}
+
 export function applyShadows() {
   const s = app.doc?.settings;
   const q = s?.quality;

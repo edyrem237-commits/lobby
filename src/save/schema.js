@@ -119,12 +119,34 @@ export function normalizeObject(o) {
   return o;
 }
 
+function openingId(prefix) {
+  return prefix + Math.random().toString(36).slice(2, 10);
+}
+
+/** Coerce a legacy singular `door` / `window` field into the array, then ensure every opening has an id. Never deletes the singular field. */
+function normalizeOpenings(layout, plural, singular, prefix) {
+  if (!layout || typeof layout !== 'object') return;
+  if (!Array.isArray(layout[plural])) layout[plural] = layout[plural] ? [layout[plural]] : [];
+  const one = layout[singular];
+  if (one && typeof one === 'object' && !Array.isArray(one)) {
+    const same = layout[plural].some((d) => d && d.wall === one.wall
+      && Math.abs((d.offset || 0) - (one.offset || 0)) < 1e-6
+      && Math.abs((d.width || 0) - (one.width || 0)) < 1e-6);
+    if (!same) layout[plural].push(one);
+  }
+  for (const o of layout[plural]) {
+    if (o && !o.id) o.id = openingId(prefix);
+  }
+}
+
 export function normalizeRoom(r) {
   fill(r, {
     name: 'Room',
     layout: { x: 0, z: 0, width: 8, depth: 8, height: 3, floorColor: '#d8d2c4', wallColor: '#eeeae2', ceilingColor: '#f7f5f0', doors: [], windows: [] },
     ambient: { level: 0.6, color: '#ffffff' },
   });
+  normalizeOpenings(r.layout, 'doors', 'door', 'dor_');
+  normalizeOpenings(r.layout, 'windows', 'window', 'win_');
   return r;
 }
 

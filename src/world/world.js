@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { app, requestRender } from '../state.js';
 import { buildRoom, roomAt, disposeRoomRuntime } from './rooms.js';
 import { invalidatePortals } from './culling.js';
+import { releaseLamp, bumpLighting } from './lighting.js';
 import { deepClone } from '../util.js';
 import { createRecord, disposeRecord, footprints, applyTransform } from './objects.js';
 
@@ -110,12 +111,34 @@ export function setCeilingsVisible(v) { for (const rr of app.roomRuntime.values(
 export function addObject(obj) {
   app.doc.objects.push(obj);
   const rec = createRecord(obj);
+  if (rec?.lamp) bumpLighting();
   if (rec.collide || rec.jumpPad) rebuildColliders();
   rebuildLinks();
   return rec;
 }
 
 /** Removes object (and its links). Returns an undo function. */
+
+/** Floor-glow decals live on the scene, not under the fixture. Remove any whose lamp is gone. */
+export function sweepOrphanLampGlows() {
+  const live = new Set();
+  for (const rec of app.objects.values()) {
+    if (rec.lamp?.floorGlow) live.add(rec.lamp.floorGlow);
+  }
+  const orphans = [];
+  app.scene.traverse((m) => {
+    if (m.userData?.lampGlow && !live.has(m) && !app.objects.has(m.userData.lampGlow)) orphans.push(m);
+  });
+  for (const m of orphans) {
+    m.removeFromParent?.();
+    m.parent?.remove(m);
+    app.scene.remove(m);
+    m.geometry?.dispose?.();
+    if (m.material && !m.material.userData?.shared) m.material.dispose?.();
+  }
+  return orphans.length;
+}
+
 export function removeObject(id) {
   const idx = app.doc.objects.findIndex((o) => o.id === id);
   if (idx < 0) return () => {};
@@ -124,12 +147,20 @@ export function removeObject(id) {
   app.doc.objects.splice(idx, 1);
   app.doc.links = app.doc.links.filter((l) => !links.includes(l));
   const rec = app.objects.get(id);
-  if (rec) disposeRecord(rec);
+  if (rec) {
+    if (rec.lamp) releaseLamp(rec);
+    disposeRecord(rec);
+  }
+  sweepOrphanLampGlows();
   rebuildColliders(); rebuildLinks();
+  requestRender();
   return () => {
     app.doc.objects.splice(Math.min(idx, app.doc.objects.length), 0, obj);
     app.doc.links.push(...links);
-    createRecord(obj); rebuildColliders(); rebuildLinks();
+    const rec = createRecord(obj);
+    if (rec?.lamp) bumpLighting();
+    rebuildColliders(); rebuildLinks();
+    requestRender();
   };
 }
 

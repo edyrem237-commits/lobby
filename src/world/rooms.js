@@ -74,6 +74,43 @@ export function offsetFromWorld(room, wall, worldAlong) {
   return worldAlong - wallCenter(room, wall);
 }
 
+export function makeOpeningId(kind = 'dor') {
+  return kind + '_' + Math.random().toString(36).slice(2, 10);
+}
+
+/** World-space interval of a door or window along its wall axis. */
+export function openingSpan(room, opening) {
+  const mid = wallCenter(room, opening.wall) + (Number(opening.offset) || 0);
+  const half = (Number(opening.width) || 1.2) / 2;
+  return { wall: opening.wall, mid, s: mid - half, e: mid + half, width: Number(opening.width) || 1.2 };
+}
+
+export function spansOverlap(a, b, gap = 0.08) {
+  return a.wall === b.wall && a.s < b.e - gap && b.s < a.e - gap;
+}
+
+export function openingOverlapsExisting(room, candidate, list) {
+  const span = openingSpan(room, candidate);
+  return (list || []).some((o) => o !== candidate && spansOverlap(span, openingSpan(room, o)));
+}
+
+/** Neighbour whose shared wall contains this world-along coordinate (for hallways with many rooms on one side). */
+export function findNeighborAt(room, wall, worldAlong, rooms) {
+  for (const other of rooms || []) {
+    if (other.id === room.id) continue;
+    const share = sharedWall(room, other);
+    if (!share || share.wallA !== wall) continue;
+    if (worldAlong < share.start - 0.05 || worldAlong > share.end + 0.05) continue;
+    return { other, share };
+  }
+  return null;
+}
+
+export function alongOnShare(share, worldAlong, margin = 0.05) {
+  return !!share && worldAlong >= share.start - margin && worldAlong <= share.end + margin;
+}
+
+
 /** Returns { group, colliders, surfaces, walls, ceilings, portals } */
 export function buildRoom(room) {
   const L = room.layout;
@@ -106,10 +143,12 @@ export function buildRoom(room) {
     { wall: 'east', axis: 'z', a: minZ, b: maxZ, fixed: maxX - WALL_T / 2, center: L.z },
   ];
   for (const d of defs) {
-    const doors = (L.doors || []).filter((dr) => dr.wall === d.wall)
+    const doorList = Array.isArray(L.doors) ? L.doors : (L.doors ? [L.doors] : (L.door ? [L.door] : []));
+    const windowList = Array.isArray(L.windows) ? L.windows : (L.windows ? [L.windows] : (L.window ? [L.window] : []));
+    const doors = doorList.filter((dr) => dr && dr.wall === d.wall)
       .map((dr) => ({ s: d.center + dr.offset - dr.width / 2, e: d.center + dr.offset + dr.width / 2, h: Math.min(dr.height || 2.3, H) }))
       .sort((p, q) => p.s - q.s);
-    const windows = (L.windows || []).filter((w) => w.wall === d.wall)
+    const windows = windowList.filter((w) => w && w.wall === d.wall)
       .map((w) => ({
         s: d.center + w.offset - w.width / 2,
         e: d.center + w.offset + w.width / 2,

@@ -126,6 +126,7 @@ export function createRecord(obj) {
   app.objects.set(obj.id, rec);
   rec.lod = rec.obj.type === 'paper' ? (rec.res || 'lo') : null;
   if (rec.obj.type === 'paper') rec.texHash = paperHash(rec.obj);
+  if (rec.lamp) app.ui?.bumpLighting?.();
   return rec;
 }
 
@@ -281,6 +282,8 @@ function setupLamp(rec, f) {
   if (f.floorGlow) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: gt, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
     m.rotation.x = -Math.PI / 2; m.renderOrder = 4;
+    m.userData.lampGlow = rec.obj.id;
+    m.name = 'lampGlow:' + rec.obj.id;
     app.scene.add(m); rec.lamp.floorGlow = m; // world-space (so it lands on the floor/desk under the lamp)
   }
   refreshLamp(rec);
@@ -407,25 +410,48 @@ export function ensureImageCanvas(obj, img) {
   return obj.data.canvas;
 }
 
-export function disposeRecord(rec) {
-  app.scene.remove(rec.root);
-  if (rec.lamp?.floorGlow) {
-    app.scene.remove(rec.lamp.floorGlow);
-    rec.lamp.floorGlow.geometry?.dispose?.();
-    const m = rec.lamp.floorGlow.material;
-    if (m && !m.userData?.shared) { if (m.map && !m.map.userData?.shared && m.map !== glowTexture()) m.map.dispose?.(); m.dispose?.(); }
-  }
-  rec.root.traverse((m) => {
-    if (m.geometry && !m.geometry.userData?.shared) m.geometry.dispose();
-    const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
-    for (const mat of mats) {
-      if (!mat) continue;
-      if (mat.map && !mat.map.userData?.shared && mat.map !== glowTexture() && mat.map !== rec.tex) mat.map.dispose?.();
-      if (!mat.userData?.shared) mat.dispose?.();
+function disposeLampDecor(rec) {
+  const lp = rec.lamp;
+  if (!lp) return;
+  const glow = lp.floorGlow;
+  if (glow) {
+    glow.removeFromParent?.();
+    glow.parent?.remove(glow);
+    app.scene.remove(glow);
+    glow.visible = false;
+    glow.geometry?.dispose?.();
+    const mat = glow.material;
+    if (mat && !mat.userData?.shared) {
+      if (mat.map && !mat.map.userData?.shared && mat.map !== glowTexture()) mat.map.dispose?.();
+      mat.dispose?.();
     }
-  });
-  rec.tex?.dispose?.();
-  app.objects.delete(rec.obj.id);
+    lp.floorGlow = null;
+  }
+  for (const s of (lp.sprites || [])) {
+    s.removeFromParent?.();
+    s.material?.dispose?.();
+  }
+  lp.sprites = [];
+}
+
+export function disposeRecord(rec) {
+  try {
+    disposeLampDecor(rec);
+    rec.root?.removeFromParent?.();
+    app.scene.remove(rec.root);
+    rec.root?.traverse((m) => {
+      if (m.geometry && !m.geometry.userData?.shared) m.geometry.dispose();
+      const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
+      for (const mat of mats) {
+        if (!mat) continue;
+        if (mat.map && !mat.map.userData?.shared && mat.map !== glowTexture() && mat.map !== rec.tex) mat.map.dispose?.();
+        if (!mat.userData?.shared) mat.dispose?.();
+      }
+    });
+    rec.tex?.dispose?.();
+  } finally {
+    if (rec?.obj?.id) app.objects.delete(rec.obj.id);
+  }
 }
 
 export function rebuildRecord(id) {

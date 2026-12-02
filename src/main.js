@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { app, markDirty, requestRender } from './state.js';
 import { player, look, stepPlayer, syncCamera, updateRoom, forwardVec, resolve, hSpeed, resetMotion, collides, RADIUS } from './player.js';
 import { loadWorld, pulseHighlights, rebuildColliders, highlightIds } from './world/world.js';
-import { initLighting, updateLighting, setQuality, applyShadows, lightStats, poolSizeFor } from './world/lighting.js';
+import { initLighting, updateLighting, setQuality, applyShadows, lightStats, poolSizeFor, bumpLighting, lampPoolState } from './world/lighting.js';
 import { applyRoomCulling, setHighlightIdsFn, isObjectVisible, isRoomVisible, visibleRooms } from './world/culling.js';
 import {
   applyPixelRatio, updateAdaptive, updateDistanceLod, cameraMoved, shouldRender,
@@ -64,7 +64,7 @@ window.addEventListener('resize', resize);
 // ---------- UI hooks used by modules (avoids import cycles) ----------
 app.ui = {
   openObject, resumeWalk, deleteWithUndo: I.deleteWithUndo, pickImageFile,
-  refreshRoomName, buildSelectIds: selectIds, buildFocus, noteAutosaveMs,
+  refreshRoomName, buildSelectIds: selectIds, buildFocus, noteAutosaveMs, bumpLighting,
 };
 
 function refreshRoomName() {
@@ -720,6 +720,29 @@ window.__lobby = {
   setContinuous: (v) => setContinuousMode(v),
   profiler: () => ({ ...perfState(), overlay: !!app.doc?.settings.showFps, text: overlayText() }),
   rooms: buildApi.rooms,
+  lampDecor() {
+    const glows = [];
+    for (const rec of app.objects.values()) {
+      if (!rec.lamp) continue;
+      const g = rec.lamp.floorGlow;
+      glows.push({
+        id: rec.obj.id,
+        title: rec.obj.title,
+        kind: rec.obj.data.kind,
+        hasGlow: !!g,
+        glowParent: g?.parent?.uuid || null,
+        glowPos: g ? { x: g.position.x, y: g.position.y, z: g.position.z, visible: g.visible } : null,
+        sprites: (rec.lamp.sprites || []).length,
+      });
+    }
+    const orphans = [];
+    app.scene.traverse((m) => {
+      if (m.userData?.lampGlow && !app.objects.has(m.userData.lampGlow)) {
+        orphans.push({ id: m.userData.lampGlow, x: m.position.x, y: m.position.y, z: m.position.z, visible: m.visible });
+      }
+    });
+    return { glows, orphans, pool: lampPoolState(), stats: lightStats() };
+  },
   sampleView,
   startFrameCapture() { frameCapture = []; return true; },
   stopFrameCapture() { const rows = frameCapture || []; frameCapture = null; return rows; },

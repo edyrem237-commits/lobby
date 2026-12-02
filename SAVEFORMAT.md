@@ -34,7 +34,7 @@ Settings, content (`objects`, `links`, `assets`) and layout (`rooms`) are separa
               "windows": [ { "wall": "north", "offset": 0, "width": 1.2, "height": 1.2, "sill": 0.9 } ] },
   "ambient": { "level": 0.65, "color": "#fff4e6" } }
 ```
-Units are meters. `x`/`z` is the room center; north is −Z. A doorway is a gap in a wall at `offset` meters from the wall's center. Two rooms that share a doorway list it on both sides. `ceilingColor` and `windows` are optional (app 0.8.0, additive). A window is `{ wall, offset, width, height, sill }` with `sill` the height of the solid wall under the opening (default 0.9 m). Missing fields are filled on load; existing default rooms stay valid.
+Units are meters. `x`/`z` is the room center; north is −Z. A doorway is a gap in a wall at `offset` meters from the wall's center. Two rooms that share a doorway list it on both sides. `ceilingColor` and `windows` are optional (app 0.8.0, additive). A window is `{ wall, offset, width, height, sill }` with `sill` the height of the solid wall under the opening (default 0.9 m). Missing fields are filled on load; existing default rooms stay valid. A room may list any number of doorways (and windows), including several on the same wall as long as they do not overlap. A legacy singular `layout.door` / `layout.window` object is copied into the array on load and left in place.
 
 ## Objects
 
@@ -201,4 +201,4 @@ No schema version bump. `settings.build` is an optional object with `grid` (bool
 
 ## Additions in app 0.8.0 (still schema version 2, additive only)
 
-No schema version bump. Room `layout` may include `ceilingColor` (hex, default `#f7f5f0`) and `windows` (array of `{ wall, offset, width, height, sill }`). Missing fields are filled on load; older saves without them keep working. Settings may include `performance.qualityPreset` (`auto` | `low` | `medium` | `high` | `ultra`), which is the bundled quality preset (pixel-ratio cap, adaptive resolution, shadows). `settings.quality` may also be `ultra`. Unknown fields are still preserved.
+No schema version bump. Room `layout` may include `ceilingColor` (hex, default `#f7f5f0`) and `windows` (array of `{ wall, offset, width, height, sill }`). Missing fields are filled on load; older saves without them keep working. Settings may include `performance.qualityPreset` (`auto` | `low` | `medium` | `high` | `ultra`), which is the bundled quality preset (pixel-ratio cap, adaptive resolution, shadows). `settings.quality` may also be `ultra`. Unknown fields are still preserved. Door and window openings may include an additive `id` so a pair of mated openings can be deleted together. A legacy singular `layout.door` or `layout.window` is normalized into the `doors` / `windows` array.

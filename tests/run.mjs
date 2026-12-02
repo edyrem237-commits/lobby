@@ -2859,6 +2859,196 @@ await test('room building: create, resize, delete + undo, doorway passability, s
 });
 
 
+await test('hallway: several doorways on one wall, walk-through, undo/redo, save/reload', async () => {
+  const p = await newPage('test&fresh');
+  await L(p, () => window.__lobby.enterBuild());
+  const built = await L(p, () => {
+    const hall = window.__lobby.rooms.create({ x: 0, z: 22, width: 18, depth: 3, height: 3, name: 'Hallway' });
+    const study = window.__lobby.rooms.create({ x: -6, z: 28, width: 5, depth: 9, height: 3, name: 'Study' });
+    const den = window.__lobby.rooms.create({ x: 0, z: 28, width: 5, depth: 9, height: 3, name: 'Den' });
+    const office = window.__lobby.rooms.create({ x: 6, z: 28, width: 5, depth: 9, height: 3, name: 'Office' });
+    const d1 = window.__lobby.rooms.addDoorway({ aId: hall.id, bId: study.id, width: 1.2, height: 2.3, worldAlong: -6 });
+    const d2 = window.__lobby.rooms.addDoorway({ aId: hall.id, bId: den.id, width: 1.2, height: 2.3, worldAlong: 0 });
+    const d3 = window.__lobby.rooms.addDoorway({ aId: hall.id, bId: office.id, width: 1.2, height: 2.3, worldAlong: 6 });
+    const w1 = window.__lobby.rooms.addWindow({ roomId: hall.id, wall: 'north', worldAlong: -4, width: 1.2, height: 1.1, sill: 0.9, mate: false });
+    const w2 = window.__lobby.rooms.addWindow({ roomId: hall.id, wall: 'north', worldAlong: 4, width: 1.2, height: 1.1, sill: 0.9, mate: false });
+    const overlap = window.__lobby.rooms.addDoorway({ aId: hall.id, bId: den.id, width: 1.2, height: 2.3, worldAlong: 0 });
+    const doc = window.__lobby.doc();
+    const H = doc.rooms.find((r) => r.id === hall.id);
+    const southDoors = (H.layout.doors || []).filter((d) => d.wall === 'south');
+    const northWins = (H.layout.windows || []).filter((w) => w.wall === 'north');
+    const mates = [study, den, office].map((r) => {
+      const room = doc.rooms.find((x) => x.id === r.id);
+      return { name: room.name, doors: (room.layout.doors || []).filter((d) => d.wall === 'north').length };
+    });
+    return {
+      hall: hall.id, study: study.id, den: den.id, office: office.id,
+      added: [!!d1, !!d2, !!d3], overlap, southDoors: southDoors.length, windows: northWins.length, mates,
+      doorIds: southDoors.map((d) => d.id),
+    };
+  });
+  assert(built.added.every(Boolean), 'three doorways created: ' + JSON.stringify(built.added));
+  assert(built.southDoors === 3, 'hallway south wall keeps all 3 doorways, got ' + built.southDoors);
+  assert(built.windows === 2, 'two windows on the same north wall, got ' + built.windows);
+  assert(built.overlap == null, 'overlapping doorway on the same span is rejected');
+  assert(built.mates.every((m) => m.doors === 1), 'each side room has its mate door: ' + JSON.stringify(built.mates));
+
+  await L(p, () => window.__lobby.exitBuild());
+  const walkOne = async (x, expectId, label) => {
+    const result = await L(p, (x) => {
+      window.__lobby.setPlayer(x, 22.2, Math.PI, 0);
+      window.__lobby.syncView();
+      const midBlocked = window.__lobby.collidesAt(x, 23.6, 0.25);
+      const end = window.__lobby.walk(['KeyW'], 3);
+      return { midBlocked, end, room: window.__lobby.state().room };
+    }, x);
+    assert(!result.midBlocked, `${label} opening should be passable at the wall (blocked=${result.midBlocked})`);
+    assert(result.end.z > 23.6, `${label}: walked through doorway (z=${result.end.z})`);
+    assert(result.room === expectId, `${label}: entered ${expectId}, got ${result.room} z=${result.end.z}`);
+    return result;
+  };
+  await walkOne(-6, built.study, 'Study');
+  await walkOne(0, built.den, 'Den');
+  await walkOne(6, built.office, 'Office');
+
+  // delete one doorway (Den) + undo/redo
+  await L(p, () => window.__lobby.enterBuild());
+  const afterDel = await L(p, ({ hall, den, id }) => {
+    const door = window.__lobby.doc().rooms.find((r) => r.id === hall).layout.doors.find((d) => d.id === id);
+    const ok = window.__lobby.rooms.removeDoorway({ roomId: hall, id });
+    const H = window.__lobby.doc().rooms.find((r) => r.id === hall);
+    const D = window.__lobby.doc().rooms.find((r) => r.id === den);
+    return {
+      ok, door: !!door,
+      hallSouth: (H.layout.doors || []).filter((d) => d.wall === 'south').length,
+      denNorth: (D.layout.doors || []).filter((d) => d.wall === 'north').length,
+      hist: window.__lobby.worldHistory(),
+    };
+  }, { hall: built.hall, den: built.den, id: built.doorIds[1] });
+  assert(afterDel.ok, 'removeDoorway returned true');
+  assert(afterDel.hallSouth === 2, 'hallway has 2 doors after deleting one, got ' + afterDel.hallSouth);
+  assert(afterDel.denNorth === 0, 'mate door on Den was removed too');
+
+  const undone = await L(p, ({ hall, den }) => {
+    window.__lobby.worldUndo();
+    const H = window.__lobby.doc().rooms.find((r) => r.id === hall);
+    const D = window.__lobby.doc().rooms.find((r) => r.id === den);
+    return {
+      hallSouth: (H.layout.doors || []).filter((d) => d.wall === 'south').length,
+      denNorth: (D.layout.doors || []).filter((d) => d.wall === 'north').length,
+    };
+  }, { hall: built.hall, den: built.den });
+  assert(undone.hallSouth === 3 && undone.denNorth === 1, 'undo restored the doorway and its mate: ' + JSON.stringify(undone));
+
+  const redone = await L(p, ({ hall, den }) => {
+    window.__lobby.worldRedo();
+    const H = window.__lobby.doc().rooms.find((r) => r.id === hall);
+    const D = window.__lobby.doc().rooms.find((r) => r.id === den);
+    return {
+      hallSouth: (H.layout.doors || []).filter((d) => d.wall === 'south').length,
+      denNorth: (D.layout.doors || []).filter((d) => d.wall === 'north').length,
+    };
+  }, { hall: built.hall, den: built.den });
+  assert(redone.hallSouth === 2 && redone.denNorth === 0, 'redo removed the doorway again: ' + JSON.stringify(redone));
+  await L(p, () => window.__lobby.worldUndo()); // back to 3 doors for the save and the screenshot
+
+  await L(p, () => window.__lobby.rooms.enterPlan());
+  await p.waitForTimeout(300);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'room-hallway.png') });
+  await L(p, () => window.__lobby.rooms.exitPlan());
+
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  assert(exported.schemaVersion === 2, 'schema stays 2');
+  const hall = exported.rooms.find((r) => r.name === 'Hallway');
+  assert((hall.layout.doors || []).filter((d) => d.wall === 'south').length === 3, 'export has 3 hallway doors');
+  assert((hall.layout.windows || []).filter((w) => w.wall === 'north').length === 2, 'export has 2 windows');
+  assert(validateV2(exported), 'schema v2 accepts multiple doors: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+
+  // legacy singular door field normalizes into the array
+  exported.rooms.push({
+    id: 'room_legacy_door', name: 'Legacy',
+    layout: { x: 20, z: 22, width: 4, depth: 4, height: 3, door: { wall: 'west', offset: 0, width: 1.2, height: 2.3 } },
+    ambient: { level: 0.6, color: '#ffffff' },
+  });
+  await L(p, (text) => window.__lobby.importText(text), JSON.stringify(exported));
+  await p.waitForFunction(() => window.__lobby?.ready === true, null, { timeout: 60000 });
+  const reloaded = await L(p, () => {
+    const d = window.__lobby.doc();
+    const H = d.rooms.find((r) => r.name === 'Hallway');
+    const Lgc = d.rooms.find((r) => r.id === 'room_legacy_door' || r.name === 'Legacy');
+    return {
+      hallDoors: (H?.layout.doors || []).filter((x) => x.wall === 'south').length,
+      hallWins: (H?.layout.windows || []).filter((x) => x.wall === 'north').length,
+      legacyDoors: Lgc?.layout.doors || [],
+      singularKept: !!(Lgc?.layout.door),
+    };
+  });
+  assert(reloaded.hallDoors === 3 && reloaded.hallWins === 2, 'reload kept hallway openings: ' + JSON.stringify(reloaded));
+  assert(reloaded.legacyDoors.some((d) => d.wall === 'west' && d.width === 1.2), 'singular layout.door was copied into doors[]: ' + JSON.stringify(reloaded.legacyDoors));
+
+  // walk still works after reload
+  await L(p, () => { window.__lobby.setPlayer(0, 22.2, Math.PI, 0); window.__lobby.syncView(); });
+  const afterReload = await L(p, () => {
+    const end = window.__lobby.walk(['KeyW'], 3);
+    return { z: end.z, room: window.__lobby.state().room };
+  });
+  assert(afterReload.z > 23.6 && afterReload.room === built.den, 'walk into Den still works after reload: ' + JSON.stringify(afterReload));
+
+  noErrors(p, 'hallway');
+  await p.context().close();
+  return `3 doors + 2 windows on the hallway, walk Study/Den/Office, undo/redo, shots/room-hallway.png`;
+});
+
+await test('deleting the lobby ceiling light removes its floor glow and pool light; undo restores them', async () => {
+  const p = await newPage('test&fresh');
+  await L(p, () => window.__lobby.setQuality('medium'));
+  await L(p, () => { window.__lobby.setPlayer(0, 3, 0, 0.35); window.__lobby.syncView(); });
+  await p.waitForTimeout(400);
+  const before = await L(p, () => {
+    const id = window.__lobby.byTitle('Ceiling light (Lobby)')?.id;
+    return { id, decor: window.__lobby.lampDecor(), view: window.__lobby.sampleView?.() || null };
+  });
+  assert(before.id, 'lobby ceiling light exists');
+  const glowBefore = before.decor.glows.find((g) => g.id === before.id);
+  assert(glowBefore && glowBefore.hasGlow, 'ceiling light has a floor-glow decal before delete: ' + JSON.stringify(glowBefore));
+  const poolBefore = before.decor.pool.filter((l) => l.intensity > 0.05 && Math.hypot(l.x, l.z) < 0.6);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'light-before.png') });
+
+  await L(p, (id) => window.__lobby.deleteObject(id), before.id);
+  await L(p, () => window.__lobby.syncView());
+  await p.waitForTimeout(200);
+  const after = await L(p, () => ({
+    stillThere: !!window.__lobby.byTitle('Ceiling light (Lobby)'),
+    decor: window.__lobby.lampDecor(),
+  }));
+  assert(!after.stillThere, 'fixture record is gone');
+  assert(!after.decor.glows.some((g) => g.id === before.id), 'no floor-glow entry remains for the deleted lamp');
+  assert(after.decor.orphans.length === 0, 'no orphan floor-glow decals in the scene: ' + JSON.stringify(after.decor.orphans));
+  const poolAfter = after.decor.pool.filter((l) => l.intensity > 0.05 && Math.hypot(l.x, l.z) < 0.6);
+  assert(poolAfter.length === 0, 'no real pool light still shining at the lobby center: ' + JSON.stringify(after.decor.pool));
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'light-after.png') });
+
+  await L(p, () => window.__lobby.worldUndo());
+  await L(p, () => window.__lobby.syncView());
+  await p.waitForTimeout(200);
+  const restored = await L(p, () => {
+    const rec = window.__lobby.byTitle('Ceiling light (Lobby)');
+    return { id: rec?.id, decor: window.__lobby.lampDecor() };
+  });
+  assert(restored.id === before.id, 'undo restored the same ceiling light id');
+  const glowRestored = restored.decor.glows.find((g) => g.id === before.id);
+  assert(glowRestored && glowRestored.hasGlow, 'undo restored the floor-glow decal');
+  assert(restored.decor.orphans.length === 0, 'no orphans after undo');
+
+  noErrors(p, 'lamp delete');
+  await p.context().close();
+  return `floor glow + pool light cleared, undo restores; shots/light-before.png, shots/light-after.png`;
+});
+
+
 await browser.close(); server.close();
 const failed = results.filter((r) => !r.ok);
 writeFileSync(path.join(ROOT, 'tests/out/results.json'), JSON.stringify(results, null, 2));
