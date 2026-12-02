@@ -29,6 +29,8 @@ import * as IN from './input/input.js';
 import { initControls, renderControls, renderHelp, controlsApi } from './ui/controls.js';
 import { worldUndo, worldRedo, worldHistoryState, clearWorldHistory } from './ui/worldHistory.js';
 import { initColorPicker, colorPickerApi } from './ui/colorPicker.js';
+import { registerDocFonts, loadBundledFonts, fontsApi } from './ui/fonts.js';
+import { refreshPaper } from './world/objects.js';
 
 // ---------- renderer / scene ----------
 const canvas = $('view');
@@ -175,6 +177,13 @@ S.setOnLoaded((doc) => {
   camera.fov = doc.settings.fov; camera.updateProjectionMatrix();
   applySettingsUI(); refreshRoomName(); resize(); syncCamera();
   show('fps', !!doc.settings.showFps);
+  registerDocFonts(doc).then(() => {
+    for (const rec of app.objects.values()) {
+      if (rec.obj.type === 'paper') refreshPaper(rec, true);
+      else if (typeof rec.redraw === 'function') rec.redraw();
+    }
+    requestRender();
+  });
 });
 app.onChange.push(() => { S.autosave(); });
 
@@ -499,6 +508,7 @@ resize();
 window.addEventListener('beforeunload', () => { if (app.dirty) S.autosave.flush(); });
 (async () => {
   try {
+    await loadBundledFonts();
     const src = await S.startup();
     window.__lobby.bootSource = src;
   } catch (e) { console.error('Startup failed', e); toast('Startup failed: ' + e.message, { kind: 'err', ms: 20000 }); }
@@ -572,6 +582,7 @@ window.__lobby = {
   board: () => ({ ...boardEditorState(), api: undefined }),
   boardApi: boardEditorApi,
   colorPicker: colorPickerApi,
+  fontsApi,
   exportText: () => S.serialize(true),
   exportDownload: () => S.exportSave(),
   importText: (text) => S.importText(text, 'test').then((p) => ({ readOnly: p.readOnly, steps: p.steps })),

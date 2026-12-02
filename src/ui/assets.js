@@ -1,6 +1,7 @@
 // Image assets: decode cache and the import pipeline (downscale ~1600px, compress, dedupe by hash).
 import { app } from '../state.js';
 import { uid } from '../util.js';
+import { fontAssetIdsUsed } from './fonts.js';
 
 const imgCache = new Map(); // assetId -> { img, loaded, waiters:Set }
 
@@ -12,7 +13,7 @@ export function assetImage(id, onLoad) {
   let e = imgCache.get(id);
   if (!e) {
     const a = assetById(id);
-    if (!a) return null;
+    if (!a || (a.mime && !String(a.mime).startsWith('image/'))) return null;
     const img = new Image();
     e = { img, loaded: false, waiters: new Set() };
     imgCache.set(id, e);
@@ -85,7 +86,15 @@ export function unusedAssetIds() {
   const used = new Set();
   for (const o of app.doc.objects) {
     if (o.type === 'image' && o.data?.assetId) used.add(o.data.assetId);
-    if (o.type === 'whiteboard') for (const L of o.data?.layers || []) if (L.type === 'image') used.add(L.assetId);
+    if (o.type === 'whiteboard' || o.type === 'paper' || o.type === 'image') {
+      for (const L of o.data?.layers || []) if (L.type === 'image' && L.assetId) used.add(L.assetId);
+    }
+    if (o.type === 'flashcards') {
+      for (const c of o.data?.cards || []) {
+        for (const L of [...(c.frontLayers || []), ...(c.backLayers || [])]) if (L.type === 'image' && L.assetId) used.add(L.assetId);
+      }
+    }
   }
+  for (const id of fontAssetIdsUsed()) used.add(id);
   return app.doc.assets.filter((a) => !used.has(a.id)).map((a) => a.id);
 }

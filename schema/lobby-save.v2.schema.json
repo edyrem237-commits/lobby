@@ -569,6 +569,10 @@
         "color": {
           "$ref": "#/$defs/color"
         },
+        "font": {
+          "type": "string",
+          "description": "Optional default font id or CSS family (app 0.7.7, additive). Used when a text node has no fontFamily mark."
+        },
         "size": {
           "type": "array",
           "items": {
@@ -965,6 +969,14 @@
         },
         "hash": {
           "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Optional. 'font' for imported font files (app 0.7.7). Missing means an image or older asset."
+        },
+        "family": {
+          "type": "string",
+          "description": "Font family name used with FontFace for kind=font assets."
         }
       }
     },

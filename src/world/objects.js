@@ -1,15 +1,26 @@
 // Creates and updates the 3D runtime record for each saved object.
 import * as THREE from 'three';
-import { app } from '../state.js';
+import { app, requestRender } from '../state.js';
 import { buildFurniture } from './furniture.js';
 import { renderPaper } from './paperRender.js';
 import { renderBoard, paintLayers } from './boardRender.js';
+import { bakeWhenFontsReady, fontsUsedInPaper, fontsUsedInLayers } from '../ui/fonts.js';
 import { lambert, glowTexture, sharedGeo } from './materials.js';
 import { assetImage } from '../ui/assets.js';
 import { isLampKind } from '../save/schema.js';
 
 export const PAPER_LO = [256, 336];
 export const PAPER_HI = [640, 840];
+
+function paintPaperTex(rec, obj = rec.obj) {
+  const paint = () => {
+    renderPaper(rec.tex.image, obj);
+    rec.tex.needsUpdate = true;
+    requestRender();
+  };
+  bakeWhenFontsReady(fontsUsedInPaper(obj), paint);
+}
+
 const EULER_ORDER = 'YXZ';
 
 const paperBackPatch = (shader) => {
@@ -125,7 +136,7 @@ function build(rec) {
     case 'paper': {
       const [w, h] = d.size;
       rec.tex = canvasTex(...PAPER_LO); rec.res = 'lo';
-      renderPaper(rec.tex.image, obj); rec.tex.needsUpdate = true;
+      paintPaperTex(rec, obj);
       const mesh = new THREE.Mesh(sharedGeo(`plane:${w}x${h}`, () => new THREE.PlaneGeometry(w, h)), paperMaterial(rec.tex));
       root.add(tag(rec, mesh)); rec.mesh = mesh; rec.movable = true;
       rec.local.set(new THREE.Vector3(-w / 2, -h / 2, -0.004), new THREE.Vector3(w / 2, h / 2, 0.004));
@@ -148,7 +159,10 @@ function build(rec) {
       const [w, h] = d.size;
       const tw = 1024, th = Math.round((1024 * d.canvas.h) / d.canvas.w);
       rec.tex = canvasTex(tw, th);
-      rec.redraw = () => { renderBoard(rec.tex.image, d, () => rec.redraw()); rec.tex.needsUpdate = true; };
+      rec.redraw = () => {
+        const paint = () => { renderBoard(rec.tex.image, d, () => rec.redraw()); rec.tex.needsUpdate = true; requestRender(); };
+        bakeWhenFontsReady(fontsUsedInLayers(d.layers), paint);
+      };
       rec.redraw();
       const stand = d.mount === 'stand';
       const cy = stand ? 0.8 + h / 2 : 0;
@@ -302,7 +316,7 @@ export function setPaperRes(rec, res) {
   const [w, h] = res === 'hi' ? PAPER_HI : PAPER_LO;
   const old = rec.tex;
   rec.tex = canvasTex(w, h); rec.res = res;
-  renderPaper(rec.tex.image, rec.obj); rec.tex.needsUpdate = true;
+  paintPaperTex(rec);
   rec.mesh.material.map = rec.tex; rec.mesh.material.color.set('#ffffff'); rec.mesh.material.needsUpdate = true;
   rec.lod = res;
   rec.texHash = paperHash(rec.obj);
@@ -340,7 +354,7 @@ export function refreshPaper(rec, force = false) {
   if (rec.obj.type !== 'paper' || !rec.tex) return;
   const h = paperHash(rec.obj);
   if (!force && rec.texHash === h && rec.lod !== 'far') return; // already current
-  renderPaper(rec.tex.image, rec.obj); rec.tex.needsUpdate = true; rec.texHash = h;
+  paintPaperTex(rec); rec.texHash = h;
 }
 
 /** Composite the source photo plus any doodle layers into the image card's existing texture. */

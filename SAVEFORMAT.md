@@ -181,3 +181,14 @@ No schema version bump. Paper `data.layers` and image-card `data.layers` are opt
 ## Additions in app 0.7.6 (still schema version 2)
 
 No schema change. This is a rendering / hitch fix only (adaptive pixel ratio, paper LOD hysteresis, autosave scheduling). The save document is unchanged.
+
+
+## Additions in app 0.7.7 (still schema version 2, additive only)
+
+No schema version bump.
+
+Text layers may include `font` (a catalog id such as `"georgia"`, `"inter"`, or `"user:<assetId>"`, or a raw CSS `font-family` stack). Font size is always `fontSize` in CSS pixels. Resizing a text box changes `w` and refits `h`; it does not store a glyph scale. If an older layer has a numeric `scale`, load bakes it into `fontSize` and drops `scale`.
+
+Paper `data.font` is an optional default font id. Individual characters may also carry a Tiptap mark `{ "type": "fontFamily", "attrs": { "font": "<css family>" } }`. Missing means the app default (system UI).
+
+Font files the user imports are regular entries in `assets` with `kind: "font"`, `mime` like `font/woff2`, optional `family`, `bytes` (base64), `hash`, and `width`/`height` of 0. Text layers and paper marks refer to them by `"user:<id>"` or the family name. The app also caches the binary in IndexedDB under `font:<hash>` (same `lobby` / `kv` store as oversized autosaves). Bundled faces (Inter, Lora, JetBrains Mono, Caveat) are compiled into the app and are not saved as assets.

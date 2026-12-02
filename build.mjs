@@ -14,6 +14,7 @@ const result = await esbuild.build({
   write: false,
   logLevel: 'warning',
   define: { 'process.env.NODE_ENV': '"production"' },
+  loader: { '.woff2': 'binary' },
 });
 const js = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const css = readFileSync('src/styles.css', 'utf8');

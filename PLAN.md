@@ -300,3 +300,11 @@ Simplified or missing in this version:
 - `setQuality` no longer disposes and rebuilds the light pool (and flags every material) when the pool size is unchanged. Auto-quality is slower to jump.
 - Autosave yields (`requestIdleCallback` / timeout) before `JSON.stringify` + `localStorage` so the write does not land on the same turn as a frame submit.
 - Schema stays at 2. Candidate: `versions/index-v0.7.6-candidate.html`. Live is not replaced until approved.
+
+
+## v0.7.7 (2026-12-02): flashcards always editable, text-box reflow, fonts
+
+- Flashcard front and back stay editable at any time. After a flip, pointer events go to the visible face so you can type and doodle on the back (the front face used to sit on top and eat the clicks). Edits apply to the side you can see and persist on the card.
+- Whiteboard text boxes: dragging the resize handle changes the box width and wraps the same glyphs; height grows to fit. Font size does not change unless you use the Text size control, or hold Shift while dragging (that scales width, height, and font size together). Existing text layers migrate additively (schema stays at 2): an old `scale` field, if present, is baked into `fontSize`.
+- Font picker on whiteboard text boxes and on paper (Tiptap): common system fonts, four bundled offline latin-subset woff2 faces (Inter, Lora, JetBrains Mono, Caveat), and user-imported `.ttf`/`.otf`/`.woff`/`.woff2` files stored as save assets (and cached in IndexedDB). `document.fonts.load` runs before paper / board / card canvases are baked so glyphs are not frozen in a fallback face.
+- Schema stays at 2. Candidate: `versions/index-v0.7.7-candidate.html`. Live `index.html` is not replaced until this branch is approved.

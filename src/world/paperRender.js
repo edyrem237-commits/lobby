@@ -1,5 +1,6 @@
 // Renders a paper (title + Tiptap JSON body) onto a 2D canvas, used as the paper's 3D face.
 import { paintLayers } from './boardRender.js';
+import { fontCss } from '../ui/fonts.js';
 import { PAPER_ART } from '../save/schema.js';
 
 const FONT = 'system-ui, "Segoe UI", "DejaVu Sans", Arial, sans-serif';
@@ -9,7 +10,8 @@ function fontFor(marks, size, base = {}) {
   const has = (t) => marks.some((m) => m.type === t);
   const italic = has('italic') || base.italic;
   const bold = has('bold') || base.bold;
-  const fam = has('code') || base.mono ? MONO : FONT;
+  const famMark = marks.find((m) => m.type === 'fontFamily');
+  const fam = has('code') || base.mono ? MONO : fontCss(famMark?.attrs?.font || base.font || FONT);
   return `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${size}px ${fam}`;
 }
 
@@ -25,7 +27,7 @@ export function renderPaper(canvas, paper) {
   g.strokeStyle = 'rgba(0,0,0,0.12)'; g.lineWidth = Math.max(1, W / 256); g.strokeRect(0.5, 0.5, W - 1, H - 1);
 
   const M = W * 0.07;
-  const st = { g, x0: M, maxW: W - 2 * M, y: M, H, M, base: W * 0.044, full: false };
+  const st = { g, x0: M, maxW: W - 2 * M, y: M, H, M, base: W * 0.044, full: false, font: data.font };
   // title
   g.fillStyle = '#1c2430';
   g.font = `700 ${W * 0.072}px ${FONT}`;
@@ -56,9 +58,9 @@ function blocks(nodes, st, indent, listCtx) {
       case 'heading': {
         const lvl = n.attrs?.level || 1;
         const size = st.base * (lvl === 1 ? 1.5 : lvl === 2 ? 1.28 : 1.12);
-        inline(n.content || [], st, indent, size, { bold: true }); st.y += gap; break;
+        inline(n.content || [], st, indent, size, { bold: true, font: st.font }); st.y += gap; break;
       }
-      case 'paragraph': inline(n.content || [], st, indent, st.base, {}); st.y += gap; break;
+      case 'paragraph': inline(n.content || [], st, indent, st.base, { font: st.font }); st.y += gap; break;
       case 'bulletList': case 'orderedList': {
         let i = n.attrs?.start || 1;
         for (const li of n.content || []) {

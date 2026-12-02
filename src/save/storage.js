@@ -81,3 +81,5 @@ export async function writeSaveFile(text) {
   return true;
 }
 export function forgetSaveFile() { fileHandle = null; }
+
+export { idbSet as kvSet, idbGet as kvGet, idbDel as kvDel };
