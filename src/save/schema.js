@@ -5,10 +5,10 @@
 import { defaultKeybinds } from '../input/actions.js';
 
 export const SCHEMA_VERSION = 2;
-export const APP_VERSION = '0.7.8';
+export const APP_VERSION = '0.7.9';
 export const SIZE_WARN_BYTES = 25 * 1024 * 1024;
 
-export const OBJECT_TYPES = ['paper', 'image', 'whiteboard', 'pinboard', 'furniture', 'flashcards'];
+export const OBJECT_TYPES = ['paper', 'image', 'whiteboard', 'pinboard', 'furniture', 'flashcards', 'model'];
 export const FURNITURE_KINDS = ['desk', 'table', 'chair', 'shelf', 'bed', 'cabinet', 'typewriter'];
 export const PRACTICE_KINDS = ['block', 'jumpPad'];
 export const LAMP_KINDS = ['floorLamp', 'deskLamp', 'ceilingLight', 'wallSconce', 'stringLights', 'lantern'];
@@ -87,6 +87,11 @@ const TYPE_DEFAULTS = {
   pinboard: () => ({ size: [1.6, 1.0], color: '#c49a6c' }),
   furniture: () => ({ kind: 'desk' }),
   flashcards: () => defaultFlashcardsData(),
+  model: () => ({
+    assetId: null, format: 'stl', scale: 0.001, axis: 'z', color: '#9aa3ad',
+    size: { w: 0.2, h: 0.2, d: 0.2 }, triangles: 0, tags: [], tank: false,
+    paint: null, armor: { ricochetDeg: 70, plates: [] },
+  }),
 };
 
 export function normalizeObject(o) {
@@ -115,6 +120,14 @@ export function normalizeObject(o) {
       return card;
     });
     if (!Array.isArray(o.data.size) || o.data.size.length < 2) o.data.size = [...FLASHCARD_SIZE];
+  }
+  if (o.type === 'model') {
+    if (!Array.isArray(o.data.tags)) o.data.tags = [];
+    if (o.data.tank && !o.data.tags.includes('tank')) o.data.tags.push('tank');
+    if (o.data.tags.includes('tank')) o.data.tank = true;
+    if (!o.data.armor || typeof o.data.armor !== 'object') o.data.armor = { ricochetDeg: 70, plates: [] };
+    if (!Array.isArray(o.data.armor.plates)) o.data.armor.plates = [];
+    if (o.data.armor.ricochetDeg == null) o.data.armor.ricochetDeg = 70;
   }
   return o;
 }

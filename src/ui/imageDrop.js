@@ -7,6 +7,8 @@ import { importImageFile, ACCEPTED } from './assets.js';
 import { addAssetToBoard } from './boardEditor.js';
 import { landingFromClient, landingFromCrosshair, newImageCard } from '../interact.js';
 import { fmtBytes } from '../util.js';
+import { isModelFile, importModelFile, previewModelSize } from './models.js';
+import { newModel } from '../interact.js';
 
 const IMAGE_RE = /\.(jpe?g|png|webp|gif)$/i;
 let ghost = null;
@@ -40,7 +42,7 @@ function inTextField(target) {
 }
 
 function editorBlocksWorldPlace() {
-  return app.mode === 'paper' || app.mode === 'flashcards' || app.mode === 'typewriter' || app.mode === 'image';
+  return app.mode === 'paper' || app.mode === 'flashcards' || app.mode === 'typewriter' || app.mode === 'image' || app.mode === 'model';
 }
 
 function ensureGhost() {
@@ -54,13 +56,25 @@ function ensureGhost() {
     new THREE.LineBasicMaterial({ color: 0x4fb3ff, transparent: true, opacity: 0.95, depthTest: false }),
   );
   frame.renderOrder = 998;
+  const boxMat = new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.4, depthWrite: false });
+  const box = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), boxMat);
+  const boxFrame = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+    new THREE.LineBasicMaterial({ color: 0x4fb3ff, transparent: true, opacity: 0.95, depthTest: false }),
+  );
+  boxFrame.renderOrder = 998;
+  box.visible = false; boxFrame.visible = false;
   const group = new THREE.Group();
   group.name = 'imageDropGhost';
   group.add(mesh);
   group.add(frame);
+  group.add(box);
+  group.add(boxFrame);
   group.visible = false;
   group.userData.mesh = mesh;
   group.userData.frame = frame;
+  group.userData.box = box;
+  group.userData.boxFrame = boxFrame;
   app.scene.add(group);
   ghost = group;
   return ghost;
@@ -99,12 +113,24 @@ export function hideGhost() {
   requestRender();
 }
 
-export function showGhostAt(pose, size = [0.45, 0.3]) {
+export function showGhostAt(pose, size = [0.45, 0.3], kind = 'image') {
   if (!pose?.pos) { hideGhost(); return null; }
   const g = ensureGhost();
+  const isModel = kind === 'model';
+  g.userData.mesh.visible = !isModel;
+  g.userData.frame.visible = !isModel;
+  g.userData.box.visible = isModel;
+  g.userData.boxFrame.visible = isModel;
   g.position.copy(pose.pos);
-  g.quaternion.copy(pose.quat);
-  g.scale.set(size[0], size[1], 1);
+  if (isModel) {
+    const w = size.w || size[0] || 0.2, h = size.h || size[1] || 0.2, d = size.d || size[2] || 0.2;
+    g.quaternion.identity();
+    g.position.y += h / 2;
+    g.scale.set(w, h, d);
+  } else {
+    g.quaternion.copy(pose.quat);
+    g.scale.set(size[0], size[1], 1);
+  }
   g.visible = true;
   show('dropZone', true);
   requestRender();
@@ -135,12 +161,16 @@ export function updateGhostFromEvent(e, previewFile) {
   lastClient = { x: e.clientX, y: e.clientY };
   if (editorBlocksWorldPlace() || app.mode === 'board' || app.readOnly) { hideGhost(); return null; }
   const pose = landingAtClient(e.clientX, e.clientY);
+  if (previewFile && isModelFile(previewFile)) {
+    return showGhostAt(pose, previewModelSize(previewFile), 'model');
+  }
   let size = [0.45, 0.3];
   if (previewFile && previewFile.width && previewFile.height) size = poseSize(previewFile.width, previewFile.height);
-  return showGhostAt(pose, size);
+  return showGhostAt(pose, size, 'image');
 }
 
 async function previewFirst(file) {
+  if (file && isModelFile(file)) { setGhostTexture(null); return; }
   if (!file || !isImageFile(file)) { setGhostTexture(null); return; }
   try {
     const url = URL.createObjectURL(file);
@@ -149,10 +179,40 @@ async function previewFirst(file) {
   } catch { setGhostTexture(null); }
 }
 
+export async function placeModelFiles(fileList, pose0, { offset = 0.28 } = {}) {
+  if (app.readOnly) { toast('Read-only save'); return []; }
+  const models = (fileList || []).filter(isModelFile);
+  if (!models.length) return [];
+  const placed = [];
+  for (let i = 0; i < models.length; i++) {
+    try {
+      const { asset, reused, format, bytes } = await importModelFile(models[i]);
+      if (bytes > 20 * 1024 * 1024) toast(`Large model file (${fmtBytes(bytes)}). It may run slowly on this machine.`);
+      let pose = pose0;
+      if (pose?.pos && i > 0) {
+        const right = new THREE.Vector3(1, 0, 0);
+        if (pose.quat) right.applyQuaternion(pose.quat);
+        right.y = 0; if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+        right.normalize();
+        pose = { pos: pose.pos.clone().addScaledVector(right, offset * i), quat: pose.quat };
+      }
+      const rec = await newModel(asset, (app.mode === 'board' || editorBlocksWorldPlace()) ? null : pose, { format });
+      placed.push({ rec, asset, reused });
+      toast(reused
+        ? `"${asset.name}" is already stored; reused it (saved once)`
+        : `Imported model ${asset.name} (${fmtBytes(asset.size)})`);
+    } catch (err) {
+      toast('Model import failed: ' + err.message, { kind: 'err' });
+    }
+  }
+  requestRender();
+  return placed;
+}
+
 export async function placeImageFiles(fileList, pose0, { offset = 0.16 } = {}) {
   if (app.readOnly) { toast('Read-only save'); return []; }
   const images = (fileList || []).filter(isImageFile).map(withImageType);
-  const others = (fileList || []).filter((f) => !isImageFile(f) && !/\.json$/i.test(f.name || ''));
+  const others = (fileList || []).filter((f) => !isImageFile(f) && !isModelFile(f) && !/\.json$/i.test(f.name || ''));
   if (!images.length) {
     if (others.length) toast('That is not an image file (try jpg, png, webp, or gif).');
     return [];
@@ -194,8 +254,9 @@ export function initImageDrop() {
     e.preventDefault();
     const files = filesFrom(e.dataTransfer);
     const img = files.find(isImageFile);
+    const mdl = files.find(isModelFile);
     if (img) previewFirst(img);
-    if (hasFilePayload(e.dataTransfer)) updateGhostFromEvent(e, img);
+    if (hasFilePayload(e.dataTransfer)) updateGhostFromEvent(e, mdl || img);
     else show('dropZone', true);
   });
   window.addEventListener('dragover', (e) => {
@@ -203,7 +264,7 @@ export function initImageDrop() {
     e.preventDefault();
     try { e.dataTransfer.dropEffect = 'copy'; } catch {}
     const files = filesFrom(e.dataTransfer);
-    updateGhostFromEvent(e, files.find(isImageFile));
+    updateGhostFromEvent(e, files.find(isModelFile) || files.find(isImageFile));
   });
   window.addEventListener('dragleave', (e) => {
     dragDepth = Math.max(0, dragDepth - 1);
@@ -218,11 +279,14 @@ export function initImageDrop() {
     const pose = landingAtClient(e.clientX, e.clientY);
     hideGhost();
     const json = files.find((f) => /\.json$/i.test(f.name || ''));
-    // Existing save-file drop still works; images are placed at the cursor.
-    if (files.some(isImageFile) || files.some((f) => !/\.json$/i.test(f.name || ''))) {
-      await placeImageFiles(files, (app.mode === 'board' || editorBlocksWorldPlace()) ? null : pose);
+    const placePose = (app.mode === 'board' || editorBlocksWorldPlace()) ? null : pose;
+    if (files.some(isModelFile)) await placeModelFiles(files, placePose);
+    if (files.some(isImageFile)) await placeImageFiles(files, placePose);
+    const leftover = files.filter((f) => !isImageFile(f) && !isModelFile(f) && !/\.json$/i.test(f.name || ''));
+    if (leftover.length && !files.some(isImageFile) && !files.some(isModelFile)) {
+      toast('That is not an image or 3D model (try jpg, png, webp, gif, stl, or 3mf).');
     }
-    if (json && !files.some(isImageFile)) {
+    if (json && !files.some(isImageFile) && !files.some(isModelFile)) {
       const text = await json.text();
       const { importText } = await import('../saveio.js');
       await importText(text, json.name).catch(() => {});
@@ -249,5 +313,7 @@ export const imageDropApi = {
   hide: hideGhost,
   landing: landingAtClient,
   place: placeImageFiles,
+  placeModels: placeModelFiles,
   isImage: isImageFile,
+  isModel: isModelFile,
 };

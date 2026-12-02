@@ -17,10 +17,11 @@ let pressed = null;
 let selected = null, selOutline = null;
 const HOLD_MS = 180;
 
-export const TYPE_LABEL = { paper: 'Paper', image: 'Image', whiteboard: 'Whiteboard', pinboard: 'Pinboard', furniture: 'Furniture', flashcards: 'Flashcards' };
+export const TYPE_LABEL = { paper: 'Paper', image: 'Image', whiteboard: 'Whiteboard', pinboard: 'Pinboard', furniture: 'Furniture', flashcards: 'Flashcards', model: 'Model' };
 export function typeLabel(o) {
   if (o.type === 'furniture') return ({ desk: 'Desk', table: 'Table', chair: 'Chair', shelf: 'Shelf', bed: 'Bed', cabinet: 'Cabinet', floorLamp: 'Floor lamp', deskLamp: 'Desk lamp', ceilingLight: 'Ceiling light', wallSconce: 'Wall sconce', stringLights: 'String lights', lantern: 'Lantern', block: 'Block', jumpPad: 'Jump pad', typewriter: 'Typewriter' })[o.data.kind] || 'Furniture';
   if (o.type === 'whiteboard') return o.data.mount === 'stand' ? 'Whiteboard (stand)' : 'Whiteboard (wall)';
+  if (o.type === 'model') return (o.data.tank || o.data.tags?.includes('tank')) ? 'Tank' : 'Model';
   return TYPE_LABEL[o.type] || `Unknown "${o.type}"`;
 }
 
@@ -66,6 +67,9 @@ export function updateHover() {
       hint = `${n} card${n === 1 ? '' : 's'} · ${K('interact')} open · ${carry} · ${menu}`;
     }
     else if (rec.lamp) hint = `${o.data.light.on ? 'On' : 'Off'} · ${K('carry').toLowerCase()} to toggle · ${K('build')} to edit`;
+    else if (o.type === 'model') hint = (o.data.tank || o.data.tags?.includes('tank'))
+      ? `${K('interact')} paint / armor · ${carry} · ${menu}`
+      : `${K('interact')} paint · ${carry} · ${menu}`;
     else if (o.type === 'furniture' && o.data.kind === 'typewriter') hint = `${K('interact')} type · hold ${K('carry').toLowerCase()} carry · ${menu}`;
     else if (o.type === 'furniture') hint = `${K('build')} build mode to edit`;
     else if (rec.unknown) hint = 'Object type from a newer version (kept as-is)';
@@ -318,6 +322,40 @@ export function newDeck(title) {
   return spawnInFront({ id: uid('dek'), type: 'flashcards', title: title || `Flashcards ${n}`, roomId: app.currentRoomId, createdAt: now, editedAt: now, transform: { position: [0, 0, 0], rotation: [0, 0, 0] }, data: defaultFlashcardsData() });
 }
 
+
+export async function newModel(asset, pose = null, extra = {}) {
+  if (!canEdit(toast)) return null;
+  const { defaultModelData, syncTankFlag } = await import('./ui/models.js');
+  const { snapPosition } = await import('./ui/snap.js');
+  const now = nowISO();
+  const data = { ...defaultModelData(), assetId: asset.id, format: extra.format || asset.format || ((asset.name || '').toLowerCase().endsWith('.3mf') ? '3mf' : 'stl'), ...extra };
+  syncTankFlag(data);
+  const obj = {
+    id: uid('mdl'), type: 'model',
+    title: (asset.name || 'Model').replace(/\.[a-z0-9]+$/i, '') || 'Model',
+    roomId: app.currentRoomId, createdAt: now, editedAt: now,
+    transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+    data,
+  };
+  const rec = addObject(obj);
+  rec.root.rotation.set(0, 0, 0, 'YXZ');
+  if (pose?.pos) rec.root.position.copy(pose.pos);
+  else {
+    // Fall back to a landing in front of the camera if the caller did not pass a pose.
+    const land = (typeof landingFromCrosshair === 'function') ? landingFromCrosshair() : null;
+    if (land?.pos) rec.root.position.copy(land.pos);
+  }
+  rec.root.updateMatrixWorld(true);
+  try { if (rec.modelReady) await rec.modelReady; } catch {}
+  const snapped = snapPosition(rec, rec.root.position.x, rec.root.position.y, rec.root.position.z, { excludeIds: [rec.obj.id] });
+  rec.root.position.set(snapped.x, snapped.y, snapped.z);
+  rec.root.updateMatrixWorld(true);
+  storeTransform(rec); updateRoomId(rec);
+  if (rec.collide) rebuildColliders();
+  markDirty('create');
+  return rec;
+}
+
 export function newImageCard(asset, pose = null) {
   if (!canEdit(toast)) return null;
   const now = nowISO();
@@ -394,7 +432,8 @@ export function openContextMenu(rec, x, y) {
   const hd = document.createElement('div'); hd.className = 'hd'; hd.textContent = `${rec.obj.title} · ${typeLabel(rec.obj)}`; m.appendChild(hd);
   const item = (label, fn, cls) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = () => { closeContextMenu(true); fn(); }; m.appendChild(b); };
   const o = rec.obj;
-  if (['paper', 'whiteboard', 'image', 'flashcards'].includes(o.type) || (o.type === 'furniture' && o.data.kind === 'typewriter')) item(o.type === 'furniture' ? 'Type (E)' : 'Open (E)', () => app.ui.openObject(rec));
+  if (['paper', 'whiteboard', 'image', 'flashcards', 'model'].includes(o.type) || (o.type === 'furniture' && o.data.kind === 'typewriter')) item(o.type === 'furniture' ? 'Type (E)' : (o.type === 'model' ? 'Paint (E)' : 'Open (E)'), () => app.ui.openObject(rec));
+  if (o.type === 'model' && (o.data.tank || o.data.tags?.includes('tank'))) item('Armor calc…', () => app.ui.openObject(rec, { tab: 'armor' }));
   if (rec.lamp) item(o.data.light.on ? 'Turn off' : 'Turn on', () => toggleLamp(rec));
   item('Rename…', () => rename(rec));
   if (o.type !== 'furniture' && !(o.type === 'whiteboard' && o.data.mount === 'wall') && o.type !== 'pinboard') item('Duplicate', () => duplicate(o.id));

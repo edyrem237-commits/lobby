@@ -92,6 +92,7 @@ export function computeVisibleRooms(camera = app.camera) {
 }
 
 export function applyRoomCulling(camera = app.camera) {
+  if (app.mode === 'model') return;
   const vis = computeVisibleRooms(camera);
   lastVis = vis;
   for (const [id, rr] of app.roomRuntime) rr.group.visible = vis.has(id);

@@ -36,9 +36,33 @@ export function initBuild() {
   group('Lights', LAMP_KINDS);
   const h = document.createElement('h4'); h.textContent = 'Boards & papers'; box.appendChild(h);
   for (const [label, fn] of [['＋ Whiteboard (stand)', () => placeSpecial('stand')], ['＋ Pinboard', () => placeSpecial('pinboard')], ['＋ Paper', () => placeSpecial('paper')], ['＋ Flashcards', () => placeSpecial('flashcards')]]) { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; box.appendChild(b); }
+  const h2 = document.createElement('h4'); h2.textContent = '3D models'; box.appendChild(h2);
+  const importBtn = document.createElement('button');
+  importBtn.id = 'btnImportModel';
+  importBtn.textContent = '＋ Import .stl / .3mf';
+  importBtn.onclick = () => pickAndPlaceModel();
+  box.appendChild(importBtn);
   if (app.ui) app.ui.syncSnapUi = syncSnapUi;
   syncSnapUi();
 }
+
+async function pickAndPlaceModel() {
+  const inp = document.getElementById('fileModel') || (() => {
+    const i = document.createElement('input'); i.type = 'file'; i.id = 'fileModel';
+    i.accept = '.stl,.3mf,model/stl,model/3mf'; i.multiple = true; i.hidden = true;
+    document.body.appendChild(i); return i;
+  })();
+  inp.value = '';
+  inp.onchange = async () => {
+    const files = [...(inp.files || [])];
+    if (!files.length) return;
+    const { placeModelFiles } = await import('./imageDrop.js');
+    const { landingFromCrosshair } = await import('../interact.js');
+    await placeModelFiles(files, landingFromCrosshair());
+  };
+  inp.click();
+}
+
 
 function snapToggle(id, label, checked, onChange) {
   const lab = document.createElement('label'); lab.className = 'snapToggle';
@@ -135,7 +159,7 @@ function ridersFor(recs) {
   for (const r of app.objects.values()) {
     if (ids.has(r.obj.id)) continue;
     const o = r.obj;
-    const small = o.type === 'paper' || o.type === 'image' || o.type === 'flashcards' || (o.type === 'furniture' && ['deskLamp', 'lantern', 'typewriter'].includes(o.data.kind));
+    const small = o.type === 'paper' || o.type === 'image' || o.type === 'flashcards' || o.type === 'model' || (o.type === 'furniture' && ['deskLamp', 'lantern', 'typewriter'].includes(o.data.kind));
     if (!small) continue;
     const p = r.root.position;
     if (boxes.some((b) => p.x >= b.min.x - 0.02 && p.x <= b.max.x + 0.02 && p.z >= b.min.z - 0.02 && p.z <= b.max.z + 0.02 && p.y >= b.min.y + 0.02 && p.y <= b.max.y + 0.08)) out.push(r);
@@ -406,6 +430,34 @@ export function renderPanel() {
     row(p, 'Size W H D', mathInput(s.w, (v) => { s.w = v; changed(rec); }, { min: 0.02 }), mathInput(s.h, (v) => { s.h = v; changed(rec); }, { min: 0.02 }), mathInput(s.d, (v) => { s.d = v; changed(rec); }, { min: 0.02 }));
   } else if (Array.isArray(d.size) && o.type !== 'image') {
     row(p, 'Size W H', mathInput(d.size[0], (v) => { d.size[0] = v; changed(rec); }, { min: 0.05 }), mathInput(d.size[1], (v) => { d.size[1] = v; changed(rec); }, { min: 0.05 }));
+  }
+  if (o.type === 'model') {
+    row(p, 'Scale (1 = metres)', mathInput(d.scale ?? 0.001, (v) => { d.scale = Math.max(1e-6, v); changed(rec); }, { min: 1e-6, title: 'STLs are usually millimetres; 0.001 converts mm to metres' }));
+    const axis = el('select');
+    for (const [v, lab] of [['z', 'Z-up (CAD / 3MF)'], ['y', 'Y-up (already three.js)']]) {
+      axis.appendChild(el('option', { value: v, textContent: lab, selected: (d.axis || 'z') === v }));
+    }
+    axis.onchange = () => { d.axis = axis.value; changed(rec); };
+    row(p, 'Up axis', axis);
+    const c = el('input', { type: 'color', value: d.color || '#9aa3ad' });
+    c.onchange = () => { d.color = c.value; changed(rec); };
+    row(p, 'Base colour', c);
+    const tank = el('input', { type: 'checkbox', checked: !!(d.tank || d.tags?.includes('tank')) });
+    tank.onchange = () => {
+      d.tank = tank.checked;
+      d.tags = Array.isArray(d.tags) ? d.tags : [];
+      if (d.tank && !d.tags.includes('tank')) d.tags.push('tank');
+      if (!d.tank) d.tags = d.tags.filter((x) => x !== 'tank');
+      changed(rec, false); renderPanel();
+    };
+    row(p, 'Tank (armor calc)', tank);
+    const r2 = el('div', { className: 'row' });
+    r2.append(btn('Paint', async () => { const { openModelStudio } = await import('./modelStudio.js'); exitBuild(); openModelStudio(rec, { tab: 'paint' }); }));
+    if (d.tank || d.tags?.includes('tank')) {
+      r2.append(btn('Armor', async () => { const { openModelStudio } = await import('./modelStudio.js'); exitBuild(); openModelStudio(rec, { tab: 'armor' }); }));
+    }
+    p.appendChild(r2);
+    if (d.triangles) p.appendChild(el('p', { className: 'small', textContent: `${d.triangles.toLocaleString()} triangles · ${((d.size?.w||0)*100).toFixed(0)}×${((d.size?.h||0)*100).toFixed(0)}×${((d.size?.d||0)*100).toFixed(0)} cm` }));
   }
   // color
   const colorKey = o.type === 'furniture' || o.type === 'pinboard' || o.type === 'paper' || o.type === 'flashcards' ? 'color' : o.type === 'whiteboard' ? 'background' : null;

@@ -92,6 +92,7 @@ export function updateAdaptive(avgMs) {
 }
 
 export function updateDistanceLod(camera, { build = false } = {}) {
+  if (app.mode === 'model') return;
   if (build) {
     for (const rec of app.objects.values()) {
       if (rec.obj.type === 'paper') setPaperLod(rec, 'lo');
@@ -122,6 +123,14 @@ export function updateDistanceLod(camera, { build = false } = {}) {
       }
     }
     if (rec.obj.type === 'flashcards' && rec.mesh) rec.mesh.visible = d < 7;
+    if (rec.obj.type === 'model' && rec.modelMesh && rec.proxy) {
+      const tris = rec.triangles || rec.obj.data.triangles || 0;
+      // Bounding-box stand-in when far, or sooner for very dense meshes (SwiftShader).
+      const far = tris > 200000 ? 5 : tris > 80000 ? 8 : 14;
+      const useProxy = d > far || (rec.obj.data.lodProxy && d > 6);
+      rec.modelMesh.visible = !useProxy;
+      rec.proxy.visible = useProxy;
+    }
     if (rec.lamp) {
       const on = !!rec.obj.data.light.on;
       for (const s of rec.lamp.sprites) s.visible = on && d < 14;

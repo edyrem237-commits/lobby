@@ -8,6 +8,8 @@ import { bakeWhenFontsReady, fontsUsedInPaper, fontsUsedInLayers } from '../ui/f
 import { lambert, glowTexture, sharedGeo } from './materials.js';
 import { assetImage } from '../ui/assets.js';
 import { isLampKind } from '../save/schema.js';
+import { buildModelPrepared, makeModelMaterial, makeProxyMesh, syncTankFlag } from '../ui/models.js';
+import { fillArmorGroup, normalizeArmor } from '../ui/armor.js';
 
 export const PAPER_LO = [256, 336];
 export const PAPER_HI = [640, 840];
@@ -262,11 +264,72 @@ function build(rec) {
       else rec.local.set(new THREE.Vector3(-w / 2, 0, -dd / 2), new THREE.Vector3(w / 2, h + (d.kind === 'bed' ? 0.5 : 0), dd / 2));
       break;
     }
+    case 'model': {
+      const s = d.size || { w: 0.2, h: 0.2, d: 0.2 };
+      syncTankFlag(d);
+      if (d.tank) normalizeArmor(d);
+      const placeholder = new THREE.Mesh(new THREE.BoxGeometry(s.w, s.h, s.d), lambert(d.color || '#9aa3ad'));
+      placeholder.position.y = s.h / 2;
+      placeholder.name = 'modelPlaceholder';
+      root.add(tag(rec, placeholder));
+      rec.mesh = placeholder;
+      rec.movable = true;
+      rec.collide = { w: s.w, d: s.d, h: s.h };
+      rec.local.set(new THREE.Vector3(-s.w / 2, 0, -s.d / 2), new THREE.Vector3(s.w / 2, s.h, s.d / 2));
+      rec.armorGroup = new THREE.Group(); rec.armorGroup.name = 'armorOverlays'; root.add(rec.armorGroup);
+      rec.modelReady = mountModel(rec);
+      break;
+    }
     default: {
       const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), lambert('#888888'));
       m.position.y = 0.15; root.add(tag(rec, m)); rec.unknown = true;
       rec.local.set(new THREE.Vector3(-0.15, 0, -0.15), new THREE.Vector3(0.15, 0.3, 0.15));
     }
+  }
+}
+
+/** Swap the placeholder for the prepared mesh (async; bytes may come from IndexedDB). */
+export async function mountModel(rec) {
+  try {
+    const built = await buildModelPrepared(rec.obj);
+    const d = rec.obj.data;
+    // Drop the placeholder (and any previous mesh) but keep the armor group.
+    for (const ch of [...rec.root.children]) {
+      if (ch === rec.armorGroup) continue;
+      rec.root.remove(ch);
+      ch.geometry?.dispose?.();
+      if (ch.material && !ch.material.userData?.shared) ch.material.dispose?.();
+    }
+    rec.hit = [];
+    const mesh = new THREE.Mesh(built.geo, makeModelMaterial());
+    mesh.name = 'modelMesh';
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    rec.root.add(tag(rec, mesh));
+    rec.mesh = mesh;
+    rec.modelMesh = mesh;
+    rec.baseColors = built.baseColors;
+    rec.triangles = built.triangles;
+    const s = built.size;
+    rec.proxy = makeProxyMesh(s, d.color);
+    rec.proxy.visible = false;
+    rec.root.add(tag(rec, rec.proxy));
+    rec.collide = { w: s.w, d: s.d, h: s.h };
+    rec.local.set(new THREE.Vector3(-s.w / 2, 0, -s.d / 2), new THREE.Vector3(s.w / 2, s.h, s.d / 2));
+    rec.root.traverse((m) => {
+      if (m.geometry && !m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+      if (m.isMesh) m.frustumCulled = true;
+    });
+    fillArmorGroup(rec.armorGroup, rec);
+    rec.obj.data.size = s;
+    rec.obj.data.triangles = built.triangles;
+    try { const { rebuildColliders } = await import('./world.js'); rebuildColliders(); } catch {}
+    requestRender();
+    return rec;
+  } catch (err) {
+    console.warn('Model mount failed:', err);
+    rec.modelError = err.message;
+    return rec;
   }
 }
 

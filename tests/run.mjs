@@ -2689,6 +2689,244 @@ await test('build snap toggles: 0.25 m grid, surface sit / wall / edge, G and U 
 });
 
 
+
+await test('STL and 3MF import: sit, snap, save/reload, move, delete+undo', async () => {
+  const p = await newPage();
+  await L(p, () => window.__lobby.setPlayer(0, 1.2, 0, -0.35));
+  const stlB64 = readFileSync(path.join(ROOT, 'tests/fixtures/cube.stl')).toString('base64');
+  const asciiB64 = readFileSync(path.join(ROOT, 'tests/fixtures/cube-ascii.stl')).toString('base64');
+  const mfB64 = readFileSync(path.join(ROOT, 'tests/fixtures/cube.3mf')).toString('base64');
+
+  const stlId = await p.evaluate(async (b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    return window.__lobby.importModel(new File([bin], 'cube.stl', { type: 'model/stl' }), { pos: { x: 0.25, y: 0, z: 0.5 } });
+  }, stlB64);
+  assert(stlId, 'STL imported');
+  await L(p, (id) => window.__lobby.whenModelReady(id), stlId);
+  const stl = await L(p, (id) => {
+    const o = window.__lobby.doc().objects.find((x) => x.id === id);
+    const a = window.__lobby.doc().assets.find((x) => x.id === o.data.assetId);
+    return { type: o.type, size: o.data.size, scale: o.data.scale, tris: o.data.triangles, y: o.transform.position[1], format: o.data.format, kind: a?.kind, hash: a?.hash };
+  }, stlId);
+  assert(stl.type === 'model' && stl.format === 'stl' && stl.kind === 'model' && stl.hash, 'model asset stored with hash');
+  assert(near(stl.scale, 0.001), 'assumed millimetres (scale 0.001)');
+  assert(near(stl.size.w, 0.2, 0.02) && near(stl.size.h, 0.2, 0.02) && near(stl.size.d, 0.2, 0.02), `200 mm cube is 0.2 m (got ${JSON.stringify(stl.size)})`);
+  assert(stl.tris === 12, `12 triangles (got ${stl.tris})`);
+  assert(stl.y > -0.02 && stl.y < 0.05, `sits on the floor (y=${stl.y})`);
+
+  const asciiParsed = await p.evaluate(async (b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer;
+    const parsed = window.__lobby.models.parseModelBuffer(bin, 'stl');
+    const prep = window.__lobby.models.prepareGeometry(parsed.parts, { scale: 0.001, axis: 'z' });
+    return { tris: prep.triangles, h: prep.size.h };
+  }, asciiB64);
+  assert(asciiParsed.tris === 12 && near(asciiParsed.h, 0.2, 0.02), 'ASCII STL parses to a 0.2 m cube');
+
+  const mfId = await p.evaluate(async (b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    return window.__lobby.importModel(new File([bin], 'cube.3mf', { type: 'model/3mf' }), { pos: { x: -0.5, y: 0, z: 0.5 } });
+  }, mfB64);
+  assert(mfId, '3MF imported');
+  await L(p, (id) => window.__lobby.whenModelReady(id), mfId);
+  const mf = await L(p, (id) => {
+    const o = window.__lobby.doc().objects.find((x) => x.id === id);
+    const sample = window.__lobby.sampleModelColor(id);
+    return { format: o.data.format, size: o.data.size, sample };
+  }, mfId);
+  assert(mf.format === '3mf' && near(mf.size.w, 0.2, 0.02), '3MF cube is 0.2 m');
+  assert(mf.sample && mf.sample.r > mf.sample.g && mf.sample.r > mf.sample.b, `3MF kept the red base colour (avg ${JSON.stringify(mf.sample)})`);
+
+  await p.waitForTimeout(300);
+  await L(p, (id) => {
+    const o = window.__lobby.doc().objects.find((x) => x.id === id);
+    window.__lobby.setPlayer(o.transform.position[0], o.transform.position[2] + 1.15, Math.PI, -0.28);
+  }, stlId);
+  await p.waitForTimeout(400);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'stl-import.png') });
+
+  await L(p, (id) => {
+    const o = window.__lobby.doc().objects.find((x) => x.id === id);
+    window.__lobby.setPlayer(o.transform.position[0], o.transform.position[2] + 1.15, Math.PI, -0.28);
+  }, mfId);
+  await p.waitForTimeout(400);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, '3mf-import.png') });
+
+  const n0 = await L(p, () => window.__lobby.doc().objects.length);
+  await L(p, () => window.__lobby.enterBuild());
+  await p.waitForTimeout(200);
+  const before = await L(p, (id) => window.__lobby.doc().objects.find((x) => x.id === id).transform.position, stlId);
+  await L(p, (id) => { window.__lobby.build.selectIds([id]); window.__lobby.build.moveSelectionBy(0.5, 0); }, stlId);
+  const after = await L(p, (id) => window.__lobby.doc().objects.find((x) => x.id === id).transform.position, stlId);
+  assert(Math.abs(after[0] - before[0] - 0.5) < 0.02, `moved in build mode (${before} -> ${after})`);
+  await L(p, (id) => window.__lobby.deleteObject(id), stlId);
+  assert((await L(p, () => window.__lobby.doc().objects.length)) === n0 - 1, 'deleted');
+  await L(p, () => window.__lobby.worldUndo());
+  assert((await L(p, () => window.__lobby.doc().objects.length)) === n0, 'undo restored the model');
+  const undone = await L(p, (id) => window.__lobby.doc().objects.some((o) => o.id === id), stlId);
+  assert(undone, 'same model id came back');
+  await L(p, () => window.__lobby.exitBuild());
+
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  assert(exported.schemaVersion === 2, 'SCHEMA_VERSION stays 2');
+  assert(exported.assets.some((a) => a.kind === 'model' && a.bytes && a.hash), 'export includes model asset bytes');
+  assert(exported.objects.filter((o) => o.type === 'model').length >= 2, 'export includes both models');
+  assert(validateV2(exported), 'schema v2 accepts model objects: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+
+  await L(p, (text) => window.__lobby.importText(text), JSON.stringify(exported));
+  await p.waitForTimeout(500);
+  const reloaded = await L(p, () => {
+    const d = window.__lobby.doc();
+    const models = d.objects.filter((o) => o.type === 'model');
+    return { n: models.length, kinds: d.assets.filter((a) => a.kind === 'model').length };
+  });
+  assert(reloaded.n >= 2 && reloaded.kinds >= 2, `reload restored models (objects ${reloaded.n}, assets ${reloaded.kinds})`);
+
+  noErrors(p, 'model import');
+  await p.context().close();
+  return `STL+3MF 0.2 m cubes, move/undo, round-trip; shots/stl-import.png, shots/3mf-import.png`;
+});
+
+await test('model paint studio: vertex colours, undo, save/reload', async () => {
+  const p = await newPage();
+  await L(p, () => window.__lobby.setPlayer(0, 1.4, 0, -0.3));
+  const stlB64 = readFileSync(path.join(ROOT, 'tests/fixtures/cube.stl')).toString('base64');
+  const id = await p.evaluate(async (b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    return window.__lobby.importModel(new File([bin], 'paint-cube.stl', { type: 'model/stl' }), { pos: { x: 0, y: 0, z: 0.2 } });
+  }, stlB64);
+  await L(p, (id) => window.__lobby.whenModelReady(id), id);
+  const before = await L(p, (id) => window.__lobby.sampleModelColor(id), id);
+  await L(p, (id) => window.__lobby.modelStudio.open(id, { tab: 'paint' }), id);
+  await p.waitForTimeout(400);
+  assert((await L(p, () => window.__lobby.state().mode)) === 'model', 'studio opened');
+  await L(p, () => { window.__lobby.modelStudio.setColor('#c41e3a'); window.__lobby.modelStudio.setRadius(0.15); window.__lobby.modelStudio.setTool('brush'); });
+  const painted = await L(p, () => window.__lobby.modelStudio.fillColor('#c41e3a'));
+  assert(painted > 0, `fill painted ${painted} vertices`);
+  const mid = await L(p, (id) => window.__lobby.sampleModelColor(id), id);
+  assert(mid.r > mid.g + 0.05 && mid.r > before.r + 0.02, `shifted toward red (before ${before.r.toFixed(2)} after ${mid.r.toFixed(2)})`);
+  await p.waitForTimeout(200);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'stl-paint.png') });
+
+  await L(p, () => window.__lobby.modelStudio.undo());
+  const undone = await L(p, (id) => window.__lobby.sampleModelColor(id), id);
+  assert(near(undone.r, before.r, 0.04) && near(undone.g, before.g, 0.04), 'undo restored base colour');
+  await L(p, () => window.__lobby.modelStudio.redo());
+  const redone = await L(p, (id) => window.__lobby.sampleModelColor(id), id);
+  assert(redone.r > before.r + 0.02, 'redo reapplied the stroke');
+
+  await L(p, () => window.__lobby.modelStudio.close(true));
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  const obj = exported.objects.find((o) => o.id === id);
+  assert(obj.data.paint && obj.data.paint.format === 'rgb8' && obj.data.paint.colors && obj.data.paint.count > 0, 'paint layer saved as rgb8 base64');
+  assert(validateV2(exported), 'schema accepts paint: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+
+  await L(p, (text) => window.__lobby.importText(text), JSON.stringify(exported));
+  await p.waitForTimeout(600);
+  const newId = await L(p, () => window.__lobby.doc().objects.find((o) => o.type === 'model' && o.data.paint)?.id);
+  await L(p, (id) => window.__lobby.whenModelReady(id), newId);
+  const reloaded = await L(p, (id) => window.__lobby.sampleModelColor(id), newId);
+  assert(reloaded && reloaded.r > reloaded.g + 0.05, `paint survived reload (avg r=${reloaded.r.toFixed(2)})`);
+
+  noErrors(p, 'model paint');
+  await p.context().close();
+  return `painted + undo/redo + reload; shots/stl-paint.png`;
+});
+
+await test('tank armor calc: plane fit, effective thickness, save/reload', async () => {
+  const p = await newPage();
+  // 80 mm at 55° from the normal → 80 / cos(55°) ≈ 139.5 mm
+  const math = await L(p, () => {
+    const theta = 55 * Math.PI / 180;
+    const r = window.__lobby.armor.effectiveThickness(80, theta);
+    const plane = window.__lobby.armor.fitPlane([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]);
+    const sloped = window.__lobby.armor.fitPlane([
+      [0, 0, 0], [1, 0, 0],
+      [1, Math.cos(55 * Math.PI / 180), -Math.sin(55 * Math.PI / 180)],
+      [0, Math.cos(55 * Math.PI / 180), -Math.sin(55 * Math.PI / 180)],
+    ]);
+    return { r, plane, sloped, expect: 80 / Math.cos(theta) };
+  });
+  assert(near(math.r.teff, math.expect, 0.6), `80 mm at 55° ≈ ${math.expect.toFixed(1)} mm (got ${math.r.teff.toFixed(1)})`);
+  assert(!math.r.ricochet, '55° is below the 70° ricochet flag');
+  const n = math.plane.normal;
+  assert(Math.abs(n[0]) < 0.05 && Math.abs(n[1]) < 0.05 && Math.abs(Math.abs(n[2]) - 1) < 0.05, `flat square fits a Z normal (got ${n})`);
+  assert(math.plane.deviation < 1e-6 && math.plane.flat, 'coplanar points are marked flat');
+  const sn = math.sloped.normal;
+  // Normal should be ~55° from +Z toward +Y (or the opposite)
+  const tilt = Math.acos(Math.min(1, Math.abs(sn[2]))) * 180 / Math.PI;
+  assert(near(tilt, 55, 1.5), `sloped plate normal is 55° from vertical (got ${tilt.toFixed(1)}°, n=${sn})`);
+
+  const stlB64 = readFileSync(path.join(ROOT, 'tests/fixtures/cube.stl')).toString('base64');
+  const id = await p.evaluate(async (b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const id = await window.__lobby.importModel(new File([bin], 'tank-cube.stl', { type: 'model/stl' }), { pos: { x: 0, y: 0, z: 0.2 } });
+    window.__lobby.setTank(id, true);
+    return id;
+  }, stlB64);
+  await L(p, (id) => window.__lobby.whenModelReady(id), id);
+  await L(p, (id) => window.__lobby.modelStudio.open(id, { tab: 'armor' }), id);
+  await p.waitForTimeout(400);
+  // A 55° glacis on the +Z face of the 0.2 m cube (local space, pivot at bottom centre).
+  const plate = await L(p, () => {
+    const deg = 55 * Math.PI / 180;
+    const y0 = 0.02, h = 0.16, z0 = 0.1;
+    window.__lobby.modelStudio.addArmorPointLocal([-0.08, y0, z0]);
+    window.__lobby.modelStudio.addArmorPointLocal([0.08, y0, z0]);
+    window.__lobby.modelStudio.addArmorPointLocal([0.08, y0 + h * Math.cos(deg), z0 - h * Math.sin(deg)]);
+    window.__lobby.modelStudio.addArmorPointLocal([-0.08, y0 + h * Math.cos(deg), z0 - h * Math.sin(deg)]);
+    return window.__lobby.modelStudio.commitArmorPlate({ name: 'Glacis', thickness: 80, color: '#6b8cff' });
+  });
+  assert(plate && plate.name === 'Glacis' && plate.thickness === 80, 'committed an 80 mm glacis');
+  assert(plate.plane && plate.plane.deviation < 0.002, `plate is flat (dev ${plate.plane?.deviation})`);
+
+  const teffCheck = await L(p, (id) => {
+    const o = window.__lobby.doc().objects.find((x) => x.id === id);
+    const pl = o.data.armor.plates[0];
+    const recPos = o.transform.position;
+    // Horizontal view from +Z (looking toward -Z) at plate height.
+    const cam = { x: recPos[0] + pl.plane.centroid[0], y: recPos[1] + pl.plane.centroid[1], z: recPos[2] + pl.plane.centroid[2] + 2 };
+    const worldC = [recPos[0] + pl.plane.centroid[0], recPos[1] + pl.plane.centroid[1], recPos[2] + pl.plane.centroid[2]];
+    // Normal stays in xz/y of the unrotated model.
+    const theta = window.__lobby.armor.viewTheta(cam, worldC, pl.plane.normal);
+    return window.__lobby.armor.effectiveThickness(80, theta);
+  }, id);
+  assert(near(teffCheck.teff, 80 / Math.cos(55 * Math.PI / 180), 4), `horizontal view of a 55° plate ≈ 139 mm (got ${teffCheck.teff.toFixed(1)}, θ=${(teffCheck.theta * 180 / Math.PI).toFixed(1)}°)`);
+
+  await L(p, () => { const el = document.getElementById('armorHeatmap'); if (el) { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); } });
+  await p.waitForTimeout(300);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'tank-armor.png') });
+
+  await L(p, (id) => {
+    const o = window.__lobby.doc().objects.find((x) => x.id === id);
+    o.data.tank = true;
+    o.data.tags = Array.from(new Set([...(o.data.tags || []), 'tank']));
+  }, id);
+  await L(p, () => window.__lobby.modelStudio.close(true));
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  const obj = exported.objects.find((o) => o.id === id);
+  assert(obj, 'exported the tank object');
+  assert(obj.data.tank === true && (obj.data.tags || []).includes('tank'), 'tank flag persisted: ' + JSON.stringify({ tank: obj.data.tank, tags: obj.data.tags, keys: Object.keys(obj.data) }));
+  assert(obj.data.armor.plates.length === 1 && obj.data.armor.plates[0].thickness === 80, 'armor map saved');
+  assert(validateV2(exported), 'schema accepts armor: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+
+  await L(p, (text) => window.__lobby.importText(text), JSON.stringify(exported));
+  await p.waitForTimeout(500);
+  const again = await L(p, () => {
+    const o = window.__lobby.doc().objects.find((x) => x.type === 'model' && x.data.tank);
+    return { plates: o?.data.armor?.plates?.length, t: o?.data.armor?.plates?.[0]?.thickness, name: o?.data.armor?.plates?.[0]?.name };
+  });
+  assert(again.plates === 1 && again.t === 80 && again.name === 'Glacis', `armor survived reload (${JSON.stringify(again)})`);
+
+  noErrors(p, 'tank armor');
+  await p.context().close();
+  return `55° → 139 mm, glacis saved; shots/tank-armor.png`;
+});
+
+
 await browser.close(); server.close();
 const failed = results.filter((r) => !r.ok);
 writeFileSync(path.join(ROOT, 'tests/out/results.json'), JSON.stringify(results, null, 2));

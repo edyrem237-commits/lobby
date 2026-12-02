@@ -86,6 +86,7 @@ export function unusedAssetIds() {
   const used = new Set();
   for (const o of app.doc.objects) {
     if (o.type === 'image' && o.data?.assetId) used.add(o.data.assetId);
+    if (o.type === 'model' && o.data?.assetId) used.add(o.data.assetId);
     if (o.type === 'whiteboard' || o.type === 'paper' || o.type === 'image') {
       for (const L of o.data?.layers || []) if (L.type === 'image' && L.assetId) used.add(L.assetId);
     }

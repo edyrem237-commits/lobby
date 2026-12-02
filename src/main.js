@@ -21,6 +21,9 @@ import { initTypewriter, openTypewriter, closeTypewriter, typewriterState, typew
 import { initSearch, openSearch, closeSearch, searchState, updateOffscreenArrow, findObjects, teleportTo, faceObject } from './ui/search.js';
 import { initBuild, enterBuild, exitBuild, updateBuild, buildKey, buildApi, renderPanel, selectIds, focus as buildFocus } from './ui/build.js';
 import { initImageDrop, placeImageFiles, imageDropApi } from './ui/imageDrop.js';
+import { initModelStudio, openModelStudio, closeModelStudio, updateModelStudio, modelStudioKey, modelStudioApi } from './ui/modelStudio.js';
+import { modelsApi } from './ui/models.js';
+import { armorApi } from './ui/armor.js';
 import * as S from './saveio.js';
 import { runMigrations } from './save/migrations/index.js';
 import { SCHEMA_VERSION, APP_VERSION } from './save/schema.js';
@@ -73,13 +76,14 @@ function refreshRoomName() {
   if (app.mode === 'build') renderPanel();
 }
 
-function openObject(rec) {
+function openObject(rec, opts = {}) {
   if (!rec) return;
   const t = rec.obj.type;
   if (t === 'paper') openPaper(rec);
   else if (t === 'whiteboard') openBoard(rec);
   else if (t === 'image') openImage(rec);
   else if (t === 'flashcards') openFlashcards(rec);
+  else if (t === 'model') openModelStudio(rec, opts);
   else if (isTypewriter(rec.obj)) openTypewriter(rec);
   else if (rec.lamp) I.toggleLamp(rec);
   else toast(`${rec.obj.title}: press B (build mode) to edit furniture`);
@@ -274,7 +278,9 @@ window.addEventListener('keydown', (e) => {
     if (app.mode === 'flashcards') { e.preventDefault(); closeFlashcards(); return; }
     if (app.mode === 'typewriter') { e.preventDefault(); closeTypewriter(); return; }
     if (app.mode === 'search') { e.preventDefault(); closeSearch(); return; }
+    if (app.mode === 'model') { e.preventDefault(); closeModelStudio(true); return; }
   }
+  if (app.mode === 'model') { if (modelStudioKey(e)) return; return; }
   if (typing) return;
   if (app.mode === 'build') {
     if (buildKey(e)) return;
@@ -332,6 +338,7 @@ export async function importAndPlace(file, pose = null) {
   return recs[0]?.asset || null;
 }
 initImageDrop();
+initModelStudio();
 
 // ---------- top bar ----------
 $('btnSearch').onclick = () => openSearch();
@@ -422,6 +429,7 @@ function tick() {
     if (app.locked || app.mode !== 'walk') show('lockHint', false);
     if (app.mode !== 'build' && !isTypewriterBusy()) syncCamera();
     else if (app.mode === 'build') updateBuild();
+    else if (app.mode === 'model') updateModelStudio();
     updateTypewriter(dt);
     I.tickPress(); I.updateCarry(dt); I.updateTweens(dt);
     if (app.mode === 'walk' && frame % 2 === 0) I.updateHover();
@@ -439,7 +447,7 @@ function tick() {
       carrying: !!app.carrying,
       heldMoving,
       buildMoving: app.mode === 'build',
-      editorOpen: app.mode === 'board' || app.mode === 'typewriter' || isTypewriterBusy(),
+      editorOpen: app.mode === 'board' || app.mode === 'typewriter' || app.mode === 'model' || isTypewriterBusy(),
       highlightsOn: highlightIds().length > 0,
     }) || bufferResized;
     if (renderNow) {
@@ -544,7 +552,7 @@ window.__lobby = {
   tooltip: () => (isShown('tooltip') ? $('tooltip').innerText : null),
   click() { this.hover(); I.primaryDown(); I.primaryUp(); },
   pressE() { this.hover(); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', key: 'e' })); window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyE', key: 'e' })); return app.mode; },
-  open: (id) => openObject(recOf(id)),
+  open: (id, opts) => openObject(recOf(id), opts),
   startCarry(id) { I.startCarry(recOf(id)); I.updateCarry(); },
   drop() { I.dropCarry(); },
   tweening: () => I.tweensActive(),
@@ -579,6 +587,37 @@ window.__lobby = {
   setQuality(q) { app.doc.settings.quality = q; setQuality(q); resize(); markDirty('settings'); requestRender(); },
   enterBuild, exitBuild, build: buildApi,
   imageDrop: imageDropApi,
+  modelStudio: modelStudioApi,
+  models: modelsApi,
+  armor: armorApi,
+  whenModelReady: async (id) => { const rec = recOf(id); if (rec?.modelReady) await rec.modelReady; return rec?.obj?.id || id; },
+  sampleModelColor(id) {
+    const rec = recOf(id); const col = rec?.modelMesh?.geometry?.getAttribute('color');
+    if (!col) return null;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < col.count; i++) { r += col.getX(i); g += col.getY(i); b += col.getZ(i); }
+    return { r: r / col.count, g: g / col.count, b: b / col.count, n: col.count };
+  },
+  // __lobby.doc() is a deep clone; mutate the live record through this hook.
+  setTank(id, on) {
+    const rec = recOf(id); if (!rec?.obj) return false;
+    rec.obj.data.tank = !!on;
+    modelsApi.syncTankFlag(rec.obj.data);
+    markDirty('tank');
+    return !!rec.obj.data.tank;
+  },
+  async importModel(file, pose) {
+    const { importModelFile } = await import('./ui/models.js');
+    const r = await importModelFile(file);
+    let p = pose;
+    if (p?.pos && !p.pos.isVector3) {
+      const src = p.pos;
+      p = { pos: new THREE.Vector3(src.x ?? src[0] ?? 0, src.y ?? src[1] ?? 0, src.z ?? src[2] ?? 0), quat: p.quat };
+    }
+    const rec = await I.newModel(r.asset, p, { format: r.format });
+    if (rec?.modelReady) await rec.modelReady;
+    return rec?.obj?.id || null;
+  },
   screenPos(id) { const rec = recOf(id); const v = new THREE.Vector3(); rec.local.getCenter(v); rec.root.localToWorld(v); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight, z: v.z }; },
   frames(n = 60) { setForceRender(true); requestRender(); return new Promise((res) => { const ts = []; let last = performance.now(); const f = () => { const now = performance.now(); ts.push(now - last); last = now; if (ts.length >= n) { ts.shift(); setForceRender(false); const ps = perfSamples.slice(-ts.length); res({ updateMs: ps.reduce((a, b) => a + b.updateMs, 0) / ps.length, avgMs: ts.reduce((a, b) => a + b, 0) / ts.length, maxMs: Math.max(...ts), drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, renderCount: perfState().renderCount }); } else requestAnimationFrame(f); }; requestAnimationFrame(f); }); },
   parseLength,

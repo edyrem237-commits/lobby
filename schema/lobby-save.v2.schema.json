@@ -142,11 +142,27 @@
           "type": "object",
           "description": "Build-mode snapping (app 0.7.8, additive). Missing object is filled on load.",
           "properties": {
-            "grid": { "type": "boolean" },
-            "gridSize": { "type": "number", "minimum": 0.01, "description": "Grid cell size in meters (default 0.25)." },
-            "rotateStep": { "type": "number", "minimum": 0, "description": "Yaw snap increment in degrees (default 15)." },
-            "surface": { "type": "boolean" },
-            "surfaceThreshold": { "type": "number", "minimum": 0, "description": "Max distance in meters for wall/edge snap (default 0.15)." }
+            "grid": {
+              "type": "boolean"
+            },
+            "gridSize": {
+              "type": "number",
+              "minimum": 0.01,
+              "description": "Grid cell size in meters (default 0.25)."
+            },
+            "rotateStep": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Yaw snap increment in degrees (default 15)."
+            },
+            "surface": {
+              "type": "boolean"
+            },
+            "surfaceThreshold": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Max distance in meters for wall/edge snap (default 0.15)."
+            }
           }
         },
         "lighting": {
@@ -282,7 +298,9 @@
           "properties": {
             "recentColors": {
               "type": "array",
-              "items": { "type": "string" },
+              "items": {
+                "type": "string"
+              },
               "description": "Most recently used drawing colors as #rrggbb, newest first, up to 12."
             }
           }
@@ -415,7 +433,7 @@
         },
         "type": {
           "type": "string",
-          "description": "paper | image | whiteboard | pinboard | furniture | flashcards. Unknown types are kept and shown as placeholders."
+          "description": "paper | image | whiteboard | pinboard | furniture | flashcards | model. Unknown types are kept and shown as placeholders."
         },
         "roomId": {
           "type": [
@@ -519,6 +537,22 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "model"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/modelData"
+              }
+            }
+          }
         }
       ]
     },
@@ -596,7 +630,9 @@
         "layers": {
           "type": "array",
           "description": "Optional doodle strokes (app 0.7.5, additive). Same layer objects as a whiteboard. Missing means no art.",
-          "items": { "type": "object" }
+          "items": {
+            "type": "object"
+          }
         }
       }
     },
@@ -626,13 +662,25 @@
         "canvas": {
           "type": "object",
           "description": "Canonical doodle canvas size (app 0.7.5, additive), usually the source image size capped at 1600 px.",
-          "required": ["w", "h"],
-          "properties": { "w": { "type": "number" }, "h": { "type": "number" } }
+          "required": [
+            "w",
+            "h"
+          ],
+          "properties": {
+            "w": {
+              "type": "number"
+            },
+            "h": {
+              "type": "number"
+            }
+          }
         },
         "layers": {
           "type": "array",
           "description": "Optional doodle strokes (app 0.7.5, additive). Same layer objects as a whiteboard. Missing means no art.",
-          "items": { "type": "object" }
+          "items": {
+            "type": "object"
+          }
         }
       }
     },
@@ -820,14 +868,30 @@
                     "h"
                   ],
                   "properties": {
-                    "x": { "type": "number" },
-                    "y": { "type": "number" },
-                    "w": { "type": "number" },
-                    "h": { "type": "number" },
-                    "text": { "type": "string" },
-                    "color": { "type": "string" },
-                    "fontSize": { "type": "number" },
-                    "font": { "type": "string" }
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "w": {
+                      "type": "number"
+                    },
+                    "h": {
+                      "type": "number"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "color": {
+                      "type": "string"
+                    },
+                    "fontSize": {
+                      "type": "number"
+                    },
+                    "font": {
+                      "type": "string"
+                    }
                   }
                 }
               }
@@ -984,11 +1048,15 @@
         },
         "kind": {
           "type": "string",
-          "description": "Optional. 'font' for imported font files (app 0.7.7). Missing means an image or older asset."
+          "description": "Optional. 'font' for imported fonts (app 0.7.7). 'model' for STL/3MF bytes (app 0.7.9). Missing means an image or older asset."
         },
         "family": {
           "type": "string",
           "description": "Font family name used with FontFace for kind=font assets."
+        },
+        "format": {
+          "type": "string",
+          "description": "For kind=model: 'stl' or '3mf'."
         }
       }
     },
@@ -1036,13 +1104,164 @@
         },
         "frontLayers": {
           "type": "array",
-          "items": { "type": "object" },
+          "items": {
+            "type": "object"
+          },
           "description": "Vector strokes / text drawn on the front of this card (additive, app 0.7.4)."
         },
         "backLayers": {
           "type": "array",
-          "items": { "type": "object" },
+          "items": {
+            "type": "object"
+          },
           "description": "Vector strokes / text drawn on the back of this card (additive, app 0.7.4)."
+        }
+      }
+    },
+    "modelPaint": {
+      "type": "object",
+      "description": "Vertex-colour paint layer (app 0.7.9, additive). colors is base64 of tightly packed Uint8 RGB, count vertices.",
+      "properties": {
+        "format": {
+          "type": "string",
+          "description": "rgb8"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "colors": {
+          "type": "string",
+          "description": "base64 Uint8 RGB array, 3 bytes per vertex"
+        }
+      }
+    },
+    "armorPlate": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "thickness": {
+          "type": "number",
+          "description": "Plate thickness in millimetres."
+        },
+        "color": {
+          "type": "string"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/vec3"
+          },
+          "description": "Polygon vertices in the model's local space."
+        },
+        "plane": {
+          "type": "object",
+          "properties": {
+            "centroid": {
+              "$ref": "#/$defs/vec3"
+            },
+            "normal": {
+              "$ref": "#/$defs/vec3"
+            },
+            "deviation": {
+              "type": "number",
+              "description": "Max point-to-plane distance in metres."
+            }
+          }
+        }
+      }
+    },
+    "modelArmor": {
+      "type": "object",
+      "description": "Armor map (app 0.7.9, additive).",
+      "properties": {
+        "ricochetDeg": {
+          "type": "number",
+          "description": "Incidence angle from the normal (degrees) at which a ricochet is flagged. Default 70."
+        },
+        "plates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/armorPlate"
+          }
+        }
+      }
+    },
+    "modelData": {
+      "type": "object",
+      "description": "Imported STL/3MF model (app 0.7.9, additive).",
+      "properties": {
+        "assetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format": {
+          "type": "string"
+        },
+        "scale": {
+          "type": "number",
+          "description": "Unit scale applied when building the mesh. Default 0.001 (millimetres to metres)."
+        },
+        "axis": {
+          "type": "string",
+          "description": "'z' (CAD/3MF Z-up, baked to Y-up) or 'y'."
+        },
+        "color": {
+          "type": "string"
+        },
+        "size": {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number"
+            },
+            "h": {
+              "type": "number"
+            },
+            "d": {
+              "type": "number"
+            }
+          }
+        },
+        "triangles": {
+          "type": "integer"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Free-form tags. 'tank' is also mirrored by the tank boolean."
+        },
+        "tank": {
+          "type": "boolean",
+          "description": "When true, this model is a tank and may have an armor map."
+        },
+        "simplifyTarget": {
+          "type": "integer"
+        },
+        "lodProxy": {
+          "type": "boolean"
+        },
+        "paint": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/modelPaint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "armor": {
+          "$ref": "#/$defs/modelArmor"
         }
       }
     }

@@ -196,3 +196,15 @@ Font files the user imports are regular entries in `assets` with `kind: "font"`,
 ## Additions in app 0.7.8 (still schema version 2, additive only)
 
 No schema version bump. `settings.build` is an optional object with `grid` (boolean), `gridSize` (meters, default 0.25), `rotateStep` (degrees, default 15), `surface` (boolean), and `surfaceThreshold` (meters, default 0.15). Missing object is filled on load. `settings.snap` stays as a boolean mirror of `settings.build.grid` so older app versions still see a snap flag. If a pre-0.7.8 save had `snap: false` and no `settings.build`, load keeps grid snap off.
+
+## Additions in app 0.7.9 (still schema version 2, additive only)
+
+No schema version bump.
+
+A new object type `model` represents an imported STL or 3MF mesh. `data.assetId` points at an `assets` entry with `kind: "model"`, `mime` like `model/stl` or `model/3mf`, `bytes` (base64 of the original file), `hash`, and `size`. The raw bytes are also cached in IndexedDB under `model:<hash>` (same `lobby` / `kv` store as fonts and oversized autosaves). Missing `kind` still means an image or older asset.
+
+`data.scale` is the unit conversion applied when the mesh is built (default `0.001`, millimetres to metres). `data.axis` is `"z"` (CAD / 3MF Z-up, baked to Y-up) or `"y"`. `data.color` is the fallback base colour. `data.size` `{w,h,d}` and `data.triangles` are cached after the first build. `data.tags` is an optional string array; `data.tank` is a boolean mirrored with the `"tank"` tag.
+
+`data.paint` is an optional vertex-colour layer `{ "format": "rgb8", "count": N, "colors": "<base64 of N×3 Uint8 RGB>" }`. Missing means the mesh uses its 3MF/STL base colours (or `data.color`).
+
+`data.armor` is an optional armor map `{ "ricochetDeg": 70, "plates": [ { "id", "name", "thickness" (mm), "color", "points": [[x,y,z], ...] (model-local), "plane": { "centroid", "normal", "deviation" } } ] }`. Missing object is filled on load. Older app versions ignore these fields.

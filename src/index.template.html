@@ -258,8 +258,41 @@
   <div id="renameBox" class="overlay hidden"><div class="card"><h3>Rename</h3><input id="renameInput"><div class="row"><span class="spacer"></span><button data-close="renameBox">Cancel</button><button id="renameOk" class="primary">OK</button></div></div></div>
   <div id="toasts"></div>
   <div id="fade"></div>
-  <div id="dropZone" class="hidden"><div>Drop images — a preview shows where they will land</div></div>
+  <div id="modelStudio" class="hidden">
+    <div id="modelStudioBar">
+      <span id="modelStudioTitle">Model</span>
+      <button type="button" data-studio="paint" class="on">Paint</button>
+      <button type="button" data-studio="armor" id="modelArmorTab" class="hidden">Armor</button>
+      <span class="spacer"></span>
+      <span class="small">Right-drag orbit · wheel zoom · Esc done</span>
+      <button type="button" id="modelStudioDone" class="primary">Done <kbd>Esc</kbd></button>
+    </div>
+    <div id="modelPaintTools">
+      <button type="button" data-tool="brush" class="on" title="Brush (B)">Brush</button>
+      <button type="button" data-tool="eraser" title="Eraser (E) — restores the base colour">Eraser</button>
+      <label class="small">Radius <input type="range" id="modelBrushRadius" min="0.008" max="0.2" step="0.002" value="0.04"> <span id="modelBrushRadiusVal">40 mm</span></label>
+      <label class="small">Falloff <input type="range" id="modelBrushFalloff" min="0" max="1" step="0.05" value="0.7"></label>
+      <button type="button" id="modelColorBtn" data-open-color title="Color wheel">Color</button>
+      <button type="button" id="modelPaintUndo" title="Undo (Ctrl+Z)">↶</button>
+      <button type="button" id="modelPaintRedo" title="Redo (Ctrl+Y)">↷</button>
+      <div id="modelColorHistory" class="cwHistory" data-color-history></div>
+    </div>
+    <div id="modelArmorTools" class="hidden">
+      <label class="small">Name <input type="text" id="armorPlateName" value="Plate 1"></label>
+      <label class="small">Thickness mm <input type="number" id="armorThickness" min="1" max="500" step="1" value="80"></label>
+      <label class="small">Colour <input type="color" id="armorPlateColor" value="#6b8cff"></label>
+      <button type="button" id="armorAddPlate" class="primary">Add plate</button>
+      <button type="button" id="armorClearDraft">Clear points</button>
+      <label class="small"><input type="checkbox" id="armorHeatmap"> Heatmap by effective thickness</label>
+      <label class="small">Ricochet ≥ <input type="number" id="armorRicochet" min="45" max="85" step="1" value="70">°</label>
+      <span id="armorDraftHint" class="small">Click the surface to drop points.</span>
+      <ul id="armorPlateList"></ul>
+    </div>
+    <div id="modelArmorReadout" class="hidden"></div>
+  </div>
+  <div id="dropZone" class="hidden"><div>Drop images or 3D models (.stl, .3mf)</div></div>
   <input type="file" id="fileImage" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+  <input type="file" id="fileModel" accept=".stl,.3mf,model/stl,model/3mf" multiple hidden>
   <input type="file" id="fileSave" accept=".json,application/json" hidden>
 </div>
 <script>/*__JS__*/</script>
