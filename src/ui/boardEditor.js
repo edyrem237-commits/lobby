@@ -123,7 +123,7 @@ function buildToolbar() {
   fs.oninput = () => {
     S.fontSize = +fs.value; $('boardFontVal').textContent = S.fontSize;
     const ts = allSels().filter((l) => l.type === 'text' && !l.locked);
-    if (ts.length) { snapshot(); for (const l of ts) { l.fontSize = S.fontSize; l.h = textBoxFitHeight(l); } if (S.editing) syncTextEditor(); draw(); }
+    if (ts.length) { snapshot(); for (const l of ts) { l.fontSize = S.fontSize; l.h = Math.max(l.h, textBoxFitHeight(l)); } if (S.editing) syncTextEditor(); draw(); }
   };
 }
 function applyFont(id) {
@@ -133,7 +133,7 @@ function applyFont(id) {
   const paint = () => { if (S.editing) syncTextEditor(); draw(); };
   if (ts.length) {
     snapshot();
-    for (const l of ts) { l.font = S.fontId; l.h = textBoxFitHeight(l); }
+    for (const l of ts) { l.font = S.fontId; l.h = Math.max(l.h, textBoxFitHeight(l)); }
     paint();
     loadFontsFor([css]).then(paint);
   }
@@ -188,7 +188,7 @@ export function initBoardEditor() {
   te.addEventListener('input', () => {
     if (!S.editing) return;
     S.editing.text = te.value;
-    S.editing.h = textBoxFitHeight(S.editing);
+    S.editing.h = Math.max(S.editing.h, textBoxFitHeight(S.editing));
     syncTextEditor();
     draw();
     dirty3d();
@@ -569,22 +569,26 @@ function onMove(e) {
   if (S.drag && l && !l.locked && S.drag.orig) {
     const o = S.drag.orig, dx = p.x - S.drag.start.x, dy = p.y - S.drag.start.y;
     if (S.drag.mode === 'resize' && l.type === 'text') {
+      // Google Docs-style frame: top-left stays put. Plain drag maps mouse X to
+      // width and mouse Y to height independently (not a uniform scale). fontSize
+      // is unchanged; text rewraps at the new width. Height cannot go below the
+      // wrapped content (effective h = max(mouseHeight, textBoxFitHeight)).
+      // Shift+drag is the typographic scale: width, height, and fontSize grow
+      // together from the same origin (kept because it does not fight the
+      // independent-axis path).
+      l.x = o.x;
+      l.y = o.y;
       if (e.shiftKey) {
-        const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
-        const d0 = Math.hypot(o.w / 2, o.h / 2) || 1, d1 = Math.hypot(p.x - cx, p.y - cy);
+        const d0 = Math.hypot(o.w, o.h) || 1, d1 = Math.hypot(p.x - o.x, p.y - o.y);
         const k = Math.max(0.2, d1 / d0);
         l.w = r1(Math.max(40, o.w * k));
         l.fontSize = Math.max(8, Math.round((o.fontSize || 28) * k));
-        l.h = textBoxFitHeight(l);
-        l.x = r1(cx - l.w / 2);
-        l.y = r1(cy - l.h / 2);
+        l.h = r1(Math.max(o.h * k, textBoxFitHeight(l)));
       } else {
-        // Change width, reflow/wrap the same glyphs, grow height to fit. Do not scale font size.
-        l.w = r1(Math.max(40, p.x - o.x));
-        l.x = o.x;
-        l.y = o.y;
         l.fontSize = o.fontSize;
-        l.h = textBoxFitHeight(l);
+        l.w = r1(Math.max(40, p.x - o.x));
+        const mouseH = Math.max(8, p.y - o.y);
+        l.h = r1(Math.max(mouseH, textBoxFitHeight(l)));
       }
       if (S.editing === l) syncTextEditor();
     } else if (S.drag.mode === 'resize' && l.type === 'image') {
@@ -615,7 +619,8 @@ function onUp(e) {
     if (w < 0) { x += w; w = -w; }
     if (h < 0) { y += h; h = -h; }
     if (w < 24 || h < 18) { w = Math.max(w, 240); h = Math.max(h, 64); }
-    S.drawing.x = r1(x); S.drawing.y = r1(y); S.drawing.w = r1(w); S.drawing.h = r1(h);
+    S.drawing.x = r1(x); S.drawing.y = r1(y); S.drawing.w = r1(Math.max(40, w));
+    S.drawing.h = r1(Math.max(h, textBoxFitHeight(S.drawing)));
     const box = S.drawing;
     S.drawing = null;
     rememberColor(S.color);
@@ -999,8 +1004,11 @@ function syncTextEditor() {
   if (!te || !l || !S.data) return;
   const a = boardToView(l.x, l.y), b = boardToView(l.x + l.w, l.y + l.h);
   const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
+  const k = viewK();
   te.style.left = `${x}px`; te.style.top = `${y}px`; te.style.width = `${Math.max(40, w)}px`; te.style.height = `${Math.max(24, h)}px`;
-  te.style.fontSize = `${(l.fontSize || 28) * viewK()}px`;
+  te.style.transform = 'none';
+  te.style.fontSize = `${(l.fontSize || 28) * k}px`;
+  te.style.padding = `${4 * k}px`;
   te.style.color = l.color || '#111827';
   te.style.fontFamily = fontCss(l.font);
   te.style.lineHeight = '1.25';
@@ -1050,7 +1058,7 @@ export const boardEditorApi = {
   addText: addTextAt,
   startEdit: (id) => { const l = S.data?.layers.find((x) => x.id === id); if (l) startTextEdit(l); return !!S.editing; },
   endEdit: () => endTextEdit(true),
-  setFontSize: (n) => { S.fontSize = n; const ts = allSels().filter((l) => l.type === 'text' && !l.locked); if (ts.length) { snapshot(); for (const l of ts) { l.fontSize = n; l.h = textBoxFitHeight(l); } if (S.editing) syncTextEditor(); draw(); } },
+  setFontSize: (n) => { S.fontSize = n; const ts = allSels().filter((l) => l.type === 'text' && !l.locked); if (ts.length) { snapshot(); for (const l of ts) { l.fontSize = n; l.h = Math.max(l.h, textBoxFitHeight(l)); } if (S.editing) syncTextEditor(); draw(); } },
   setFont: (id) => applyFont(id),
   fontId: () => S.fontId,
   setColor: (c) => applyColor(c),

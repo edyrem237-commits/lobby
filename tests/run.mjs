@@ -2286,20 +2286,22 @@ await test('whiteboard: text box resize reflows (wraps) instead of scaling glyph
   const id = await idByTitle(p, 'Whiteboard (wall)');
   await L(p, (id) => window.__lobby.open(id), id);
   await p.waitForTimeout(200);
-  const made = await L(p, () => {
+  const text = 'The quick brown fox jumps over the lazy dog again and again.';
+  const made = await L(p, (text) => {
     const api = window.__lobby.boardApi;
     api.fitView();
-    const text = 'The quick brown fox jumps over the lazy dog again and again.';
-    const l = api.addText(80, 80, 640, 70, { text, color: '#111827', fontSize: 32 });
+    const l = api.addText(80, 60, 640, 70, { text, color: '#111827', fontSize: 32 });
     api.selectId(l.id);
-    return { id: l.id, w: l.w, h: l.h, fontSize: l.fontSize, text };
-  });
-  const afterWidth = await L(p, (made) => {
+    return { id: l.id, w: l.w, h: l.h, fontSize: l.fontSize, x: l.x, y: l.y, text };
+  }, text);
+
+  // Independent axes: shrink width (mouse X) and leave mouse Y at the original bottom.
+  // Wrapped content is taller than that mouse Y, so height must auto-grow to fit (Docs min height).
+  const afterNarrow = await L(p, (made) => {
     const api = window.__lobby.boardApi;
     api.setTool('select');
     api.selectId(made.id);
     const l = api.layers().find((x) => x.id === made.id);
-    const hr = api.handleR();
     const handle = api.clientOf(l.x + l.w, l.y + l.h);
     const dest = api.clientOf(l.x + 220, l.y + l.h);
     const cv = document.getElementById('boardCanvas');
@@ -2310,13 +2312,37 @@ await test('whiteboard: text box resize reflows (wraps) instead of scaling glyph
     const n = api.layers().find((x) => x.id === made.id);
     return { w: n.w, h: n.h, fontSize: n.fontSize, x: n.x, y: n.y };
   }, made);
-  assert(afterWidth.fontSize === made.fontSize, 'plain resize must not change font size: ' + afterWidth.fontSize);
-  assert(afterWidth.w < made.w * 0.6, 'width shrank: ' + made.w + ' -> ' + afterWidth.w);
-  assert(afterWidth.h > made.h * 1.2, 'height grew to fit wrapped lines: ' + made.h + ' -> ' + afterWidth.h);
+  assert(afterNarrow.fontSize === made.fontSize, 'plain resize must not change font size: ' + afterNarrow.fontSize);
+  assert(afterNarrow.x === made.x && afterNarrow.y === made.y, 'top-left stays anchored: ' + JSON.stringify(afterNarrow));
+  assert(afterNarrow.w < made.w * 0.6, 'width follows mouse X: ' + made.w + ' -> ' + afterNarrow.w);
+  assert(afterNarrow.h > made.h * 1.2, 'height auto-grows to wrapped content when mouse Y is shorter: ' + made.h + ' -> ' + afterNarrow.h);
+
+  // Independent axes: widen and pull the handle far down. Height should follow mouse Y
+  // (larger than the wrapped content), not stay locked to width or to fit-height only.
+  const afterTall = await L(p, (id) => {
+    const api = window.__lobby.boardApi;
+    const l = api.layers().find((x) => x.id === id);
+    const fs0 = l.fontSize, x0 = l.x, y0 = l.y;
+    const handle = api.clientOf(l.x + l.w, l.y + l.h);
+    const dest = api.clientOf(l.x + 520, l.y + 420);
+    const cv = document.getElementById('boardCanvas');
+    const ev = (type, x, y, buttons, shift) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, buttons, pointerType: 'mouse', shiftKey: !!shift }));
+    ev('pointerdown', handle.x, handle.y, 1, false);
+    ev('pointermove', dest.x, dest.y, 1, false);
+    ev('pointerup', dest.x, dest.y, 0, false);
+    const n = api.layers().find((x) => x.id === id);
+    return { w: n.w, h: n.h, fontSize: n.fontSize, x: n.x, y: n.y, fs0, x0, y0 };
+  }, made.id);
+  assert(afterTall.fontSize === afterTall.fs0, 'independent x/y drag keeps fontSize: ' + afterTall.fontSize);
+  assert(afterTall.x === afterTall.x0 && afterTall.y === afterTall.y0, 'top-left still anchored after tall drag');
+  assert(afterTall.w > 450, 'width follows mouse X independently: ' + afterTall.w);
+  assert(afterTall.h > 380, 'height follows mouse Y independently (not locked to width or content): ' + afterTall.h);
+
+  // Shift+drag remains typographic (proportional) scale, top-left anchored.
   const afterShift = await L(p, (id) => {
     const api = window.__lobby.boardApi;
     const l = api.layers().find((x) => x.id === id);
-    const fs0 = l.fontSize, w0 = l.w;
+    const fs0 = l.fontSize, w0 = l.w, x0 = l.x, y0 = l.y;
     const handle = api.clientOf(l.x + l.w, l.y + l.h);
     const dest = api.clientOf(l.x + l.w + 160, l.y + l.h + 80);
     const cv = document.getElementById('boardCanvas');
@@ -2325,42 +2351,47 @@ await test('whiteboard: text box resize reflows (wraps) instead of scaling glyph
     ev('pointermove', dest.x, dest.y, 1, true);
     ev('pointerup', dest.x, dest.y, 0, true);
     const n = api.layers().find((x) => x.id === id);
-    return { w: n.w, h: n.h, fontSize: n.fontSize, fs0, w0 };
+    return { w: n.w, h: n.h, fontSize: n.fontSize, fs0, w0, x: n.x, y: n.y, x0, y0 };
   }, made.id);
   assert(afterShift.fontSize > afterShift.fs0, 'Shift+drag scales font size: ' + afterShift.fs0 + ' -> ' + afterShift.fontSize);
   assert(afterShift.w > afterShift.w0, 'Shift+drag also grows width: ' + afterShift.w0 + ' -> ' + afterShift.w);
+  assert(afterShift.x === afterShift.x0 && afterShift.y === afterShift.y0, 'Shift+drag keeps top-left anchored');
+
   // additive scale migration
   await L(p, () => document.getElementById('boardDone').click());
   await p.waitForTimeout(80);
-  await L(p, (id) => {
-    const o = window.__lobby.doc().objects.find((x) => x.id === id);
-    // doc() is a clone; open, then mutate live layers
-    window.__lobby.open(id);
-  }, id);
+  await L(p, (id) => { window.__lobby.open(id); }, id);
   await p.waitForTimeout(120);
   const migrated = await L(p, () => {
     const api = window.__lobby.boardApi;
-    const l = api.addText(80, 400, 300, 60, { text: 'Scaled legacy', fontSize: 20, color: '#1d4ed8' });
+    const l = api.addText(80, 500, 300, 60, { text: 'Scaled legacy', fontSize: 20, color: '#1d4ed8' });
     l.scale = 2;
     document.getElementById('boardDone').click();
     window.__lobby.open(window.__lobby.byTitle('Whiteboard (wall)').id);
     const n = window.__lobby.boardApi.layers().find((x) => x.id === l.id);
     return n ? { fontSize: n.fontSize, scale: n.scale, text: n.text } : null;
   });
-  // open after close — need to reopen properly
-  // The click+open above is inside one evaluate; boardDone + open should work.
   assert(migrated && migrated.fontSize === 40, 'legacy scale baked into fontSize: ' + JSON.stringify(migrated));
   assert(migrated.scale === undefined, 'scale field removed after migrate');
-  // screenshot of a wrapped box in Caveat/Inter later also, but capture reflow here
-  // Re-select the first text and snap
-  await p.waitForTimeout(100);
-  await L(p, (id) => { const api = window.__lobby.boardApi; api.fitView(); api.selectId(id); }, made.id);
+
+  // Screenshot: same sentence, same fontSize, one wide-and-short box and one narrow-and-tall box.
+  await p.waitForTimeout(80);
+  await L(p, (arg) => {
+    const api = window.__lobby.boardApi;
+    api.fitView();
+    // hide the leftover resized/migrated boxes so the shot is readable
+    for (const l of api.layers()) if (l.type === 'text') l.hidden = true;
+    const wide = api.addText(60, 80, 900, 70, { text: arg.text, color: '#111827', fontSize: 32, font: 'georgia' });
+    const tall = api.addText(60, 200, 240, 70, { text: arg.text, color: '#111827', fontSize: 32, font: 'georgia' });
+    api.selectId(tall.id);
+    return { wide: { w: wide.w, h: wide.h, fontSize: wide.fontSize }, tall: { w: tall.w, h: tall.h, fontSize: tall.fontSize } };
+  }, { text });
   await p.waitForTimeout(80);
   await p.screenshot({ path: path.join(SHOTS, 'wb-text-reflow.png') });
   await L(p, () => document.getElementById('boardDone').click());
   noErrors(p, 'text reflow');
   await p.context().close();
-  return `reflow ${made.w}x${made.h} @${made.fontSize} -> ${afterWidth.w}x${afterWidth.h} @${afterWidth.fontSize}; Shift font ${afterShift.fs0}->${afterShift.fontSize}; shots/wb-text-reflow.png`;
+  return `independent x/y ${afterNarrow.w}x${afterNarrow.h} then ${afterTall.w}x${afterTall.h} @${afterTall.fontSize}; Shift font ${afterShift.fs0}->${afterShift.fontSize}; shots/wb-text-reflow.png`;
 });
 
 
