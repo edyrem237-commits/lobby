@@ -5,12 +5,21 @@ import { fontCss } from '../ui/fonts.js';
 export function renderBoard(canvas, data, onImg, opts) {
   const g = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
-  const sx = W / (data.canvas?.w || 1600), sy = H / (data.canvas?.h || 1000);
-  if (!opts?.keepTransform) g.setTransform(sx, 0, 0, sy, 0, 0);
+  const cw = data.canvas?.w || 1600, ch = data.canvas?.h || 800;
+  // Uniform scale so glyphs are never stretched if the texture / 3D plane
+  // aspect does not match the board canvas. Extra texture area is letterboxed
+  // in the board background color.
+  const s = Math.min(W / cw, H / ch) || 1;
+  if (!opts?.keepTransform) {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = data.background || '#ffffff';
+    g.fillRect(0, 0, W, H);
+    g.setTransform(s, 0, 0, s, (W - cw * s) / 2, (H - ch * s) / 2);
+  }
   g.fillStyle = data.background || '#ffffff';
-  g.fillRect(0, 0, data.canvas.w, data.canvas.h);
+  g.fillRect(0, 0, cw, ch);
   paintLayers(g, data.layers, onImg);
-  if (opts?.after) { g.save(); opts.after(g, { sx, sy }); g.restore(); }
+  if (opts?.after) { g.save(); opts.after(g, { sx: s, sy: s }); g.restore(); }
 }
 
 /** Draw stroke/line/text/image layers in the current canvas transform (canvas units). */
@@ -55,8 +64,9 @@ export function renderArt(canvas, layers, size, onImg) {
   const W = canvas.width, H = canvas.height;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, W, H);
-  const sx = W / (size?.w || W), sy = H / (size?.h || H);
-  g.setTransform(sx, 0, 0, sy, 0, 0);
+  const cw = size?.w || W, ch = size?.h || H;
+  const s = Math.min(W / cw, H / ch) || 1;
+  g.setTransform(s, 0, 0, s, (W - cw * s) / 2, (H - ch * s) / 2);
   paintLayers(g, layers, onImg);
 }
 

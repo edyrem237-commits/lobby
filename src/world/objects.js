@@ -157,7 +157,11 @@ function build(rec) {
     }
     case 'whiteboard': {
       const [w, h] = d.size;
-      const tw = 1024, th = Math.round((1024 * d.canvas.h) / d.canvas.w);
+      // Texture pixel aspect must match the 3D plane (data.size). If it
+      // followed only data.canvas, a board resized in Build mode would
+      // stretch glyphs when the GPU mapped the texture onto the plane.
+      const aspect = (w > 0 && h > 0) ? (w / h) : ((d.canvas?.w || 1600) / (d.canvas?.h || 800));
+      const tw = 1024, th = Math.max(1, Math.round(tw / aspect));
       rec.tex = canvasTex(tw, th);
       rec.redraw = () => {
         const paint = () => { renderBoard(rec.tex.image, d, () => rec.redraw()); rec.tex.needsUpdate = true; requestRender(); };
