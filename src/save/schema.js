@@ -5,7 +5,7 @@
 import { defaultKeybinds } from '../input/actions.js';
 
 export const SCHEMA_VERSION = 2;
-export const APP_VERSION = '0.7.8';
+export const APP_VERSION = '0.8.0';
 export const SIZE_WARN_BYTES = 25 * 1024 * 1024;
 
 export const OBJECT_TYPES = ['paper', 'image', 'whiteboard', 'pinboard', 'furniture', 'flashcards'];
@@ -23,14 +23,14 @@ export function defaultSettings() {
     mouseSensitivity: 1,
     invertY: false,
     fov: 75,
-    quality: 'medium', // low | medium | high | auto
+    quality: 'medium', // low | medium | high | ultra | auto
     showFps: false,
     snap: true,
     // Build-mode snapping (app 0.7.8, additive). `snap` is kept as a mirror of build.grid for older saves.
     build: { grid: true, gridSize: 0.25, rotateStep: 15, surface: true, surfaceThreshold: 0.15 },
     lighting: { preset: 'evening', shadows: false },
     // Performance (app 0.6.0, additive). Missing fields get these defaults on load.
-    performance: { culling: true, maxLights: null, pixelRatioCap: 1.5, adaptiveRes: true },
+    performance: { culling: true, maxLights: null, pixelRatioCap: 1.5, adaptiveRes: true, qualityPreset: 'auto' },
     // Typewriter sound (app 0.7.0, additive; 0.7.3 is the mechanical tack, same flag).
     typewriter: { click: true },
     // Recent drawing colors (app 0.7.4, additive). Newest-first hex list, max 12.
@@ -119,12 +119,34 @@ export function normalizeObject(o) {
   return o;
 }
 
+function openingId(prefix) {
+  return prefix + Math.random().toString(36).slice(2, 10);
+}
+
+/** Coerce a legacy singular `door` / `window` field into the array, then ensure every opening has an id. Never deletes the singular field. */
+function normalizeOpenings(layout, plural, singular, prefix) {
+  if (!layout || typeof layout !== 'object') return;
+  if (!Array.isArray(layout[plural])) layout[plural] = layout[plural] ? [layout[plural]] : [];
+  const one = layout[singular];
+  if (one && typeof one === 'object' && !Array.isArray(one)) {
+    const same = layout[plural].some((d) => d && d.wall === one.wall
+      && Math.abs((d.offset || 0) - (one.offset || 0)) < 1e-6
+      && Math.abs((d.width || 0) - (one.width || 0)) < 1e-6);
+    if (!same) layout[plural].push(one);
+  }
+  for (const o of layout[plural]) {
+    if (o && !o.id) o.id = openingId(prefix);
+  }
+}
+
 export function normalizeRoom(r) {
   fill(r, {
     name: 'Room',
-    layout: { x: 0, z: 0, width: 8, depth: 8, height: 3, floorColor: '#d8d2c4', wallColor: '#eeeae2', doors: [] },
+    layout: { x: 0, z: 0, width: 8, depth: 8, height: 3, floorColor: '#d8d2c4', wallColor: '#eeeae2', ceilingColor: '#f7f5f0', doors: [], windows: [] },
     ambient: { level: 0.6, color: '#ffffff' },
   });
+  normalizeOpenings(r.layout, 'doors', 'door', 'dor_');
+  normalizeOpenings(r.layout, 'windows', 'window', 'win_');
   return r;
 }
 

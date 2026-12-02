@@ -190,7 +190,7 @@ Simplified or missing in this version:
 - The whiteboard eraser removes whole strokes it touches, not individual pixels.
 - The "zoom flat" is a CSS zoom-in of a flat editor overlay, not a 3D camera fly-to.
 - The Ctrl+F "glow" is a pulsing box outline that draws through walls, not a post-processing glow. Only the selected match gets an off-screen arrow.
-- Build mode has no wall, room or door editing tools. Rooms come from the save; you can change a room's name, colors and ambient light. Grid snap defaults to 0.25 m (plus 15° yaw). Surface snap sits objects on floors and tabletops, flushes them to room walls, and aligns neighbouring AABB edges. Both are toggles; there is still no wall / room / door editing tool. Furniture parts are limited to legs, drawers, shelves, back, headboard, pillows, doors, round top and bulb count.
+- Build mode (app 0.8.0) can create, resize, move and delete rooms, and cut doorways on shared walls plus windows. Grid snap defaults to 0.25 m (plus 15° yaw). Surface snap sits objects on floors and tabletops, flushes them to room walls, and aligns neighbouring AABB edges. Furniture parts are limited to legs, drawers, shelves, back, headboard, pillows, doors, round top and bulb count.
 - Papers and lamps on furniture move with it when dragged, but not when it is rotated. Deleting furniture leaves the things on it floating in the air.
 - Lamps and furniture cannot be carried in first person; move them in build mode. Stand whiteboards can be carried.
 - Strings have a `label` field, but labels are not shown in 3D. There are no folder objects; shelves are only surfaces.

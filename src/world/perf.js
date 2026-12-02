@@ -1,15 +1,17 @@
-// Distance LOD, adaptive pixel ratio, on-demand render policy, and the FPS / draw-call overlay.
+// Distance LOD, adaptive pixel ratio, on-demand render policy, quality presets, and the F3 profiler.
 import * as THREE from 'three';
 import { app, requestRender } from '../state.js';
 import { setPaperLod } from './objects.js';
 import { visibleRooms } from './culling.js';
-import { lightingNeedsUpdate, anyFlickerVisible } from './lighting.js';
+import { lightingNeedsUpdate, flickerWantsRender, setQuality, applyShadows } from './lighting.js';
 
 const P = {
   renderCount: 0,
   skipped: 0,
   lastDrawCalls: 0,
   lastTriangles: 0,
+  lastTextures: 0,
+  lastGeometries: 0,
   pixelRatio: 1,
   adaptiveScale: 1,
   lastCam: new THREE.Vector3(),
@@ -17,8 +19,18 @@ const P = {
   lastPitch: 0,
   frameTimes: [],
   force: false,
+  continuous: false,
   lastQualityAuto: 0,
   lastReason: 'init',
+  systems: { physics: 0, lighting: 0, lod: 0, culling: 0, render: 0, ui: 0, autosave: 0, other: 0 },
+};
+
+export const QUALITY_PRESETS = {
+  auto:   { quality: 'auto',   pixelRatioCap: 1.5, adaptiveRes: true,  shadows: false },
+  low:    { quality: 'low',    pixelRatioCap: 1,   adaptiveRes: true,  shadows: false },
+  medium: { quality: 'medium', pixelRatioCap: 1.5, adaptiveRes: true,  shadows: false },
+  high:   { quality: 'high',   pixelRatioCap: 2,   adaptiveRes: false, shadows: true  },
+  ultra:  { quality: 'ultra',  pixelRatioCap: 3,   adaptiveRes: false, shadows: true  },
 };
 
 export function perfState() {
@@ -29,6 +41,8 @@ export function perfState() {
     skipped: P.skipped,
     lastDrawCalls: P.lastDrawCalls,
     lastTriangles: P.lastTriangles,
+    lastTextures: P.lastTextures,
+    lastGeometries: P.lastGeometries,
     pixelRatio: P.pixelRatio,
     adaptiveScale: P.adaptiveScale,
     culling: perf.culling !== false,
@@ -36,18 +50,46 @@ export function perfState() {
     pixelRatioCap: perf.pixelRatioCap ?? 1.5,
     maxLights: perf.maxLights ?? null,
     quality: s.quality,
+    qualityPreset: perf.qualityPreset || 'auto',
     visibleRooms: visibleRooms(),
     force: P.force,
+    continuous: P.continuous,
     lastReason: P.lastReason,
+    renderMode: P.continuous || P.force ? 'continuous' : 'on-demand',
+    systems: { ...P.systems },
+    avgMs: avgFrameMs() * 1000,
   };
 }
 
 export function setForceRender(v) { P.force = !!v; if (v) requestRender(); }
+export function setContinuous(v) { P.continuous = !!v; if (v) requestRender(); return P.continuous; }
+export function isContinuous() { return P.continuous; }
 
 export function capForQuality(q, cap) {
   const hard = Number.isFinite(cap) ? cap : 1.5;
   if (q === 'low') return Math.min(hard, 1);
-  return Math.min(hard, q === 'high' ? Math.max(hard, 1.5) : 1.5);
+  if (q === 'high' || q === 'ultra') return hard;
+  return Math.min(hard, 1.5);
+}
+
+export function applyQualityPreset(name, { resize } = {}) {
+  const key = String(name || 'auto').toLowerCase();
+  const preset = QUALITY_PRESETS[key] || QUALITY_PRESETS.auto;
+  const s = app.doc.settings;
+  s.performance = s.performance || {};
+  s.quality = preset.quality;
+  s.performance.qualityPreset = key;
+  s.performance.pixelRatioCap = preset.pixelRatioCap;
+  s.performance.adaptiveRes = preset.adaptiveRes;
+  s.lighting = s.lighting || {};
+  s.lighting.shadows = preset.shadows;
+  if (!preset.adaptiveRes) P.adaptiveScale = 1;
+  try { localStorage.setItem('lobby.qualityHint', preset.quality === 'auto' ? 'medium' : preset.quality); } catch {}
+  setQuality(s.quality);
+  applyShadows();
+  if (typeof resize === 'function') resize();
+  requestRender();
+  return { preset: key, ...preset, pixelRatioCap: s.performance.pixelRatioCap };
 }
 
 /** Resize the drawing buffer only when pixel ratio or CSS size actually changed.
@@ -143,7 +185,7 @@ export function cameraMoved(camera, player) {
 
 export function shouldRender({ tweens, carrying, heldMoving, buildMoving, highlightsOn, editorOpen }) {
   let reason = null;
-  if (P.force) reason = 'force';
+  if (P.force || P.continuous) reason = P.force ? 'force' : 'continuous';
   else if (app.needsRender) reason = 'needsRender';
   else if (tweens) reason = 'tweens';
   else if (carrying) reason = 'carrying';
@@ -152,7 +194,7 @@ export function shouldRender({ tweens, carrying, heldMoving, buildMoving, highli
   else if (editorOpen) reason = 'editor';
   else if (highlightsOn) reason = 'highlights';
   else if (lightingNeedsUpdate()) reason = 'lighting';
-  else if (anyFlickerVisible()) reason = 'flicker';
+  else if (flickerWantsRender()) reason = 'flicker';
   if (reason) { P.lastReason = reason; return true; }
   P.lastReason = 'idle';
   return false;
@@ -163,16 +205,24 @@ export function noteRendered(renderer, dt) {
   P.renderCount++;
   P.lastDrawCalls = renderer.info.render.calls;
   P.lastTriangles = renderer.info.render.triangles;
+  P.lastTextures = renderer.info.memory.textures;
+  P.lastGeometries = renderer.info.memory.geometries;
   if (dt) {
     P.frameTimes.push(dt);
     if (P.frameTimes.length > 90) P.frameTimes.shift();
   }
 }
 
+export function noteSystems(partial) {
+  Object.assign(P.systems, partial);
+}
+
+export function noteAutosaveMs(ms) { P.systems.autosave = ms; }
+
 export function noteSkipped() { P.skipped++; }
 
 export function avgFrameMs() {
-  if (!P.frameTimes.length) return 16;
+  if (!P.frameTimes.length) return 16 / 1000;
   return P.frameTimes.reduce((a, b) => a + b, 0) / P.frameTimes.length;
 }
 
@@ -183,10 +233,83 @@ export function overlayText() {
   return `${fpsN.toFixed(0)} fps · ${P.lastDrawCalls} draws · ${P.lastTriangles} tris · ${app.objects.size} objects · ${rooms.length} rooms`;
 }
 
-// store dt in seconds (same as tick)
 export function recordDt(dt) {
   P.frameTimes.push(dt);
   if (P.frameTimes.length > 90) P.frameTimes.shift();
+}
+
+function fmtMs(v) { return (v || 0).toFixed(2); }
+
+export function updateProfilerPanel() {
+  const el = document.getElementById('fps');
+  if (!el || el.classList.contains('hidden')) return;
+  const avg = avgFrameMs();
+  const fpsN = avg > 0 ? 1 / avg : 0;
+  const s = app.doc?.settings || {};
+  const perf = s.performance || {};
+  const mode = P.continuous || P.force ? 'continuous' : 'on-demand';
+  const preset = perf.qualityPreset || s.quality || 'auto';
+  const head = document.getElementById('fpsHead');
+  if (head) {
+    head.textContent = `${fpsN.toFixed(0)} fps  ·  ${(avg * 1000).toFixed(1)} ms  ·  ${P.lastDrawCalls} draws  ·  ${P.lastTriangles} tris`;
+  } else {
+    el.textContent = overlayText();
+    return;
+  }
+  const mem = document.getElementById('fpsMem');
+  if (mem) {
+    mem.textContent = `${P.lastTextures} textures  ·  ${P.lastGeometries} geometries  ·  pr ${P.pixelRatio.toFixed(2)} (cap ${Number(perf.pixelRatioCap ?? 1.5).toFixed(2)}, adaptive ${P.adaptiveScale.toFixed(2)})  ·  ${s.quality || 'medium'} / ${preset}  ·  ${mode}  ·  ${P.lastReason}`;
+  }
+  const sys = document.getElementById('fpsSystems');
+  if (sys) {
+    const rows = ['physics', 'lighting', 'lod', 'culling', 'render', 'ui', 'autosave']
+      .map((k) => `<div>${k}</div><div class="bar"><i style="width:${Math.min(100, (P.systems[k] || 0) / 16.6 * 100)}%"></i></div><div>${fmtMs(P.systems[k])} ms</div>`)
+      .join('');
+    sys.innerHTML = rows;
+  }
+  const graph = document.getElementById('fpsGraph');
+  if (graph && graph.getContext) {
+    const ctx = graph.getContext('2d');
+    const w = graph.width, h = graph.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(0, 0, w, h);
+    const times = P.frameTimes;
+    if (times.length) {
+      const max = Math.max(33, ...times.map((t) => t * 1000));
+      ctx.strokeStyle = '#4fb3ff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      times.forEach((t, i) => {
+        const x = (i / Math.max(1, times.length - 1)) * (w - 2) + 1;
+        const y = h - 2 - (Math.min(max, t * 1000) / max) * (h - 4);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      const y16 = h - 2 - (16.6 / max) * (h - 4);
+      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(0, y16); ctx.lineTo(w, y16); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  const sel = document.getElementById('fpsPreset');
+  if (sel && sel.value !== preset && QUALITY_PRESETS[preset]) sel.value = preset;
+  const tog = document.getElementById('fpsContinuous');
+  if (tog) tog.checked = !!P.continuous;
+}
+
+export function bindProfilerControls({ applyPreset, onContinuous } = {}) {
+  const sel = document.getElementById('fpsPreset');
+  if (sel && !sel.dataset.bound) {
+    sel.dataset.bound = '1';
+    sel.addEventListener('change', () => applyPreset?.(sel.value));
+  }
+  const tog = document.getElementById('fpsContinuous');
+  if (tog && !tog.dataset.bound) {
+    tog.dataset.bound = '1';
+    tog.addEventListener('change', () => onContinuous?.(tog.checked));
+  }
 }
 
 export { P as perfInternal };

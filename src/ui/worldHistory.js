@@ -2,7 +2,7 @@
 // Snapshots keep full object state: transform, body, textures/assets by id, strokes, layers, typed text.
 import { app, markDirty, requestRender } from '../state.js';
 import { toast } from './dom.js';
-import { removeObject, rebuildColliders, rebuildLinks, updateRoomId } from '../world/world.js';
+import { removeObject, rebuildColliders, rebuildLinks, updateRoomId, captureRoomsSnapshot, applyRoomsSnapshot } from '../world/world.js';
 import { createRecord } from '../world/objects.js';
 import { deepClone } from '../util.js';
 
@@ -67,14 +67,22 @@ export function pushDelete(snaps, label) {
   redoStack.length = 0;
 }
 
+export function pushRoomsOp(label, before, after) {
+  if (!before || !after) return;
+  undoStack.push({ kind: 'rooms', label: label || 'room edit', before, after });
+  if (undoStack.length > LIMIT) undoStack.shift();
+  redoStack.length = 0;
+}
+
 export function worldUndo() {
   const op = undoStack.pop();
   if (!op) return false;
   if (op.kind === 'delete') restoreSnaps(op.snaps);
+  else if (op.kind === 'rooms') applyRoomsSnapshot(op.before);
   redoStack.push(op);
   markDirty('world-undo');
   dismissDeleteToasts();
-  toast(`Restored "${op.label}"`);
+  toast(op.kind === 'rooms' ? `Undid ${op.label}` : `Restored "${op.label}"`);
   return true;
 }
 
@@ -82,9 +90,10 @@ export function worldRedo() {
   const op = redoStack.pop();
   if (!op) return false;
   if (op.kind === 'delete') removeSnaps(op.snaps);
+  else if (op.kind === 'rooms') applyRoomsSnapshot(op.after);
   undoStack.push(op);
   markDirty('world-redo');
-  toast(`Deleted "${op.label}"`);
+  toast(op.kind === 'rooms' ? `Redid ${op.label}` : `Deleted "${op.label}"`);
   return true;
 }
 
