@@ -47,8 +47,11 @@ async function getText(key) {
   return (await idbGet(key)) || null;
 }
 
-export const autosaveWrite = (text) => putText(LS_KEY, text);
-export const autosaveRead = () => getText(LS_KEY);
+// LAN guests autosave the shared (host's) world under their own key so it never replaces their single-player save.
+let autosaveKey = LS_KEY;
+export function setAutosaveKey(key) { autosaveKey = key || LS_KEY; }
+export const autosaveWrite = (text) => putText(autosaveKey, text);
+export const autosaveRead = () => getText(autosaveKey);
 export const backupWrite = (text) => putText(BACKUP_KEY, text);
 export const backupRead = () => getText(BACKUP_KEY);
 export async function clearAutosave() { try { localStorage.removeItem(LS_KEY); } catch {} await idbDel(LS_KEY); }

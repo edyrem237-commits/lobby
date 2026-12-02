@@ -1,0 +1,20 @@
+{
+  "name": "lobby-lan-server",
+  "version": "0.9.0",
+  "private": true,
+  "description": "LAN multiplayer server for Lobby: serves the candidate HTML and a Yjs WebSocket sync endpoint on one port",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "lib0": "^0.2.102",
+    "ws": "^8.18.0",
+    "y-protocols": "^1.0.6",
+    "yjs": "^13.6.27"
+  }
+}

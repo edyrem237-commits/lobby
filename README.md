@@ -118,6 +118,10 @@ Build mode can create rooms (drag a rectangle or type W × D × H), resize, move
 
 A wall can border several rooms (a hallway with rooms side by side, an L-shaped arrangement, partial overlaps). Every neighbour is tracked with its own shared segment (`src/world/adjacency.js`). A doorway connects to the room actually behind its exact span: the mate is cut in that room at that room's own offset. A doorway that would cross into the next room, or run past the end of the shared segment, is slid inside the one room behind its centre (and narrowed if it must); a click with no room behind it, or a segment under 0.9 m, is rejected with a message. Moving or resizing a room re-resolves its connections: stale mates are removed from the neighbours, doorways keep their world position on resize, and a fresh mate is cut in whichever room now backs each doorway. Deleting a room removes only its own mates. Culling portals keep every room behind an opening. Plan view draws doorways (green) and windows (blue).
 
+## LAN multiplayer prototype (0.9.0 candidate)
+
+`npm run lan:install` once, then `npm run lan`: builds `versions/index-v0.9.0-lan-candidate.html` and starts `server/server.js`, which serves it and a Yjs WebSocket sync endpoint on one port (default 8080, bound to 0.0.0.0, LAN URLs printed on startup). Players see each other as colored capsules with name tags (presence via Yjs awareness, ~15 Hz with interpolation), a HUD lists who is connected, and room / doorway / lamp / object edits sync both ways (the host's world is the starting state). Without the server (plain file, GitHub Pages) the app stays single-player. Windows steps: `server/README.md`.
+
 ## Releases
 
 Approved versions get a git tag (for example `v0.7.6`). `index.html` on `main` is the live build, and GitHub Pages serves it from the repository root.

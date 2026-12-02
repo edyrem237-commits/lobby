@@ -1,6 +1,7 @@
 // Bundles src/ (three.js, Tiptap/ProseMirror and all app code) into ONE self-contained, offline index.html.
 import * as esbuild from 'esbuild';
-import { readFileSync, writeFileSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, statSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 const dev = process.argv.includes('--dev');
 const result = await esbuild.build({
@@ -26,6 +27,7 @@ if (!out) {
   console.error('usage: node build.mjs --out <file>   (refuses to write index.html unless --out names it)');
   process.exit(1);
 }
+mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, html);
 const kb = (n) => (n / 1024).toFixed(0) + ' KB';
 console.log(`${out} ${kb(statSync(out).size)} (js ${kb(js.length)}, css ${kb(css.length)})`);

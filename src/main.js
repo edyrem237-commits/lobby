@@ -5,6 +5,7 @@ import { player, look, stepPlayer, syncCamera, updateRoom, forwardVec, resolve, 
 import { loadWorld, pulseHighlights, rebuildColliders, highlightIds } from './world/world.js';
 import { initLighting, updateLighting, setQuality, applyShadows, lightStats, poolSizeFor, bumpLighting, lampPoolState } from './world/lighting.js';
 import { applyRoomCulling, setHighlightIdsFn, isObjectVisible, isRoomVisible, visibleRooms } from './world/culling.js';
+import { initLan, lanSession } from './net/lan.js';
 import {
   applyPixelRatio, updateAdaptive, updateDistanceLod, cameraMoved, shouldRender,
   noteRendered, noteSkipped, setForceRender, perfState, overlayText, recordDt, avgFrameMs,
@@ -456,6 +457,7 @@ function tick() {
     const physicsMs = performance.now() - u0;
     const moved = cameraMoved(cam, player);
     if (moved) requestRender();
+    lanSession()?.update(nowT); // LAN: send our pose, interpolate other players (requests a render when they move)
     // Adaptive pixel ratio must be applied BEFORE render. Doing it after
     // renderer.render (v0.7.5) left a cleared, fully black back buffer until
     // the next drawn frame — a visible flash, worse when on-demand skipping.
@@ -528,6 +530,8 @@ window.addEventListener('beforeunload', () => { if (app.dirty) S.autosave.flush(
   if (new URLSearchParams(location.search).has('test')) enableTestMode();
   requestAnimationFrame(tick);
   window.__lobby.ready = true;
+  // LAN multiplayer only when served by server/server.js or opened with ?server=
+  initLan().catch((e) => { console.warn('LAN multiplayer unavailable: ' + e.message); });
 })();
 
 function sampleView() {
@@ -720,6 +724,13 @@ window.__lobby = {
   setContinuous: (v) => setContinuousMode(v),
   profiler: () => ({ ...perfState(), overlay: !!app.doc?.settings.showFps, text: overlayText() }),
   rooms: buildApi.rooms,
+  lan: {
+    active: () => !!lanSession(),
+    status: () => { const l = lanSession(); return l ? { status: l.status, world: l.worldState, role: l.cfg.role, user: l.user, clientId: l.ydoc.clientID, stats: { ...l.world.stats } } : null; },
+    players: () => lanSession()?.players() || [],
+    avatars: () => [...(lanSession()?.avatars.values() || [])].map((a) => ({ id: a.clientId, name: a.user.name, color: a.user.color, x: a.shown.x, y: a.shown.y, z: a.shown.z, yaw: a.shown.yaw, inScene: !!a.group.parent, screen: (() => { const v = a.group.position.clone(); v.y += 1.2; v.project(app.camera || camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight, z: v.z }; })() })),
+    flush: () => lanSession()?.world.pushNow() || 0,
+  },
   lampDecor() {
     const glows = [];
     for (const rec of app.objects.values()) {

@@ -2735,7 +2735,7 @@ await test('profiler overlay, quality presets, and continuous benchmark toggle',
 
   const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
   assert(exported.schemaVersion === 2, 'schema stays 2');
-  assert(exported.appVersion === '0.8.1', 'appVersion 0.8.1, got ' + exported.appVersion);
+  assert(exported.appVersion === '0.9.0', 'appVersion 0.9.0, got ' + exported.appVersion);
   assert(exported.settings.performance.qualityPreset === 'medium', 'preset persisted in export');
   assert(validateV2(exported), 'export validates: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
 
@@ -3438,6 +3438,187 @@ await test('default rooms (legacy mate ids): deleting Studio removes only its ow
   return 'legacy doors without shared ids still mate by geometry';
 });
 
+
+// ---------------------------------------------------------------------------------------------
+// v0.9.0 LAN prototype: server/server.js serves the candidate + a Yjs WebSocket endpoint.
+// ---------------------------------------------------------------------------------------------
+async function startLanServer() {
+  const { fork } = await import('node:child_process');
+  const { existsSync } = await import('node:fs');
+  if (!existsSync(path.join(ROOT, 'server/node_modules/yjs'))) throw new Error('server deps missing: run  npm install --prefix server');
+  const child = fork(path.join(ROOT, 'server/server.js'), ['--port', '0', '--host', '127.0.0.1', '--quiet', '--html', INDEX], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+  let errText = '';
+  child.stderr.on('data', (d) => { errText += d; });
+  const port = await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error('LAN server did not start: ' + errText)), 15000);
+    child.on('message', (m) => { if (m?.ready) { clearTimeout(t); res(m.port); } });
+    child.on('exit', (c) => { clearTimeout(t); rej(new Error('LAN server exited ' + c + ': ' + errText)); });
+  });
+  return { port, url: `http://127.0.0.1:${port}/`, stop: () => new Promise((r) => { child.once('exit', r); child.kill('SIGTERM'); setTimeout(r, 2000); }) };
+}
+async function lanPage(srv, query, viewport = { width: 1280, height: 800 }) {
+  const ctx = await browser.newContext({ viewport });
+  const page = await ctx.newPage();
+  page.errors = [];
+  page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !IGNORE.some((r) => r.test(m.text()))) page.errors.push(`${m.type()}: ${m.text()}`); });
+  page.on('pageerror', (e) => page.errors.push('pageerror: ' + e.message));
+  await page.goto(`${srv.url}?test&fresh&${query}`);
+  await page.waitForFunction(() => window.__lobby?.ready === true && window.__lobby.lan.status()?.status === 'connected' && window.__lobby.lan.status()?.world !== 'pending', null, { timeout: 60000 });
+  return page;
+}
+const lanAvatars = (p) => L(p, () => window.__lobby.lan.avatars());
+async function waitAvatars(p, n, label) {
+  try { await p.waitForFunction((n) => window.__lobby.lan.avatars().length === n, n, { timeout: 15000 }); }
+  catch { throw new Error(`${label}: expected ${n} avatars, got ${JSON.stringify(await lanAvatars(p))}`); }
+}
+
+await test('LAN: single-player stays offline unless served by the LAN server or ?server= is given', async () => {
+  const p = await newPage('test&fresh');
+  const off = await L(p, () => ({ active: window.__lobby.lan.active(), hud: !!document.getElementById('lanHud'), cfg: window.__LOBBY_LAN__ || null }));
+  assert(!off.active && !off.hud && !off.cfg, 'plain static page (file / Pages) is single-player: ' + JSON.stringify(off));
+  noErrors(p, 'lan offline');
+  await p.context().close();
+  const srv = await startLanServer();
+  try {
+    const q = await newPage(`test&fresh&name=Remote&role=guest&server=127.0.0.1:${srv.port}`);
+    await q.waitForFunction(() => window.__lobby.lan.status()?.status === 'connected', null, { timeout: 30000 });
+    assert(await L(q, () => window.__lobby.lan.active()), '?server= turns multiplayer on for a statically served page');
+    noErrors(q, 'lan ?server');
+    await q.context().close();
+  } finally { await srv.stop(); }
+  return 'offline by default; ?server= connects';
+});
+
+await test('LAN presence: 3 players each see the other two avatars move (names, colors, HUD, leave)', async () => {
+  const srv = await startLanServer();
+  try {
+    const health = await (await fetch(srv.url + 'health')).json();
+    assert(health.ok && health.htmlBytes > 100000, 'server serves the candidate: ' + JSON.stringify(health));
+    const html = await (await fetch(srv.url)).text();
+    assert(html.includes('window.__LOBBY_LAN__') && html.includes('"role":"host"'), 'served HTML carries the LAN config (loopback = host)');
+    const a = await lanPage(srv, 'name=Alice');
+    const b = await lanPage(srv, 'name=Bob&role=guest');
+    const c = await lanPage(srv, 'name=Cara&role=guest');
+    await L(a, () => { window.__lobby.setPlayer(0, 3, 0, 0); });
+    await L(b, () => { window.__lobby.setPlayer(0, -1.5, Math.PI, 0); });
+    await L(c, () => { window.__lobby.setPlayer(3, 1, Math.PI / 2, 0); });
+    for (const [p, label] of [[a, 'Alice'], [b, 'Bob'], [c, 'Cara']]) await waitAvatars(p, 2, label);
+    const names = async (p) => (await lanAvatars(p)).map((x) => x.name).sort().join(',');
+    assert(await names(a) === 'Bob,Cara' && await names(b) === 'Alice,Cara' && await names(c) === 'Alice,Bob', 'everyone sees the other two');
+    const colors = (await L(a, () => window.__lobby.lan.players())).map((x) => x.color);
+    assert(new Set(colors).size === 3, 'each player has their own color: ' + JSON.stringify(colors));
+    const st = await L(a, () => window.__lobby.lan.status());
+    assert(st.role === 'host' && st.world === 'seeded', 'Alice (same PC as the server) hosts: ' + JSON.stringify(st));
+    // the remote avatar converges on the real position (interpolated, ~15 Hz)
+    await a.waitForTimeout(600);
+    const bobOnA = (await lanAvatars(a)).find((x) => x.name === 'Bob');
+    const bobReal = await L(b, () => window.__lobby.state().player);
+    assert(Math.hypot(bobOnA.x - bobReal.x, bobOnA.z - bobReal.z) < 0.05, `Bob's avatar sits where Bob is: ${JSON.stringify(bobOnA)} vs ${JSON.stringify(bobReal)}`);
+    // Bob walks: Alice and Cara see him move, smoothly (several intermediate positions)
+    const trail = await (async () => {
+      await L(b, () => { window.__lobby.walk(['KeyW'], 0.4); });
+      const seen = [];
+      for (let i = 0; i < 12; i++) { seen.push((await lanAvatars(a)).find((x) => x.name === 'Bob').z); await a.waitForTimeout(40); }
+      return seen;
+    })();
+    await a.waitForTimeout(500);
+    const bobAfter = await L(b, () => window.__lobby.state().player);
+    const bobOnA2 = (await lanAvatars(a)).find((x) => x.name === 'Bob');
+    const bobOnC2 = (await lanAvatars(c)).find((x) => x.name === 'Bob');
+    assert(bobAfter.z > bobReal.z + 0.5, 'Bob actually walked: ' + JSON.stringify(bobAfter));
+    assert(Math.abs(bobOnA2.z - bobAfter.z) < 0.05 && Math.abs(bobOnC2.z - bobAfter.z) < 0.05, 'Alice and Cara see Bob at his new spot');
+    assert(new Set(trail.map((z) => z.toFixed(2))).size >= 3, 'motion was interpolated through intermediate positions: ' + JSON.stringify(trail));
+    const hud = await L(a, () => document.getElementById('lanHud')?.innerText || '');
+    assert(/3 players/.test(hud) && hud.includes('Alice') && hud.includes('Bob') && hud.includes('Cara'), 'HUD lists the 3 players: ' + hud);
+    // screenshots: Alice and Bob face each other
+    await L(a, () => { window.__lobby.setPlayer(0, 3, 0, 0); window.__lobby.syncView(); });
+    await L(b, () => { window.__lobby.setPlayer(0, -1.5, Math.PI, 0); window.__lobby.syncView(); });
+    await L(c, () => { window.__lobby.setPlayer(-3.6, 0.8, -Math.PI / 2, 0); window.__lobby.syncView(); });
+    await a.waitForTimeout(900);
+    const onScreen = await L(a, () => window.__lobby.lan.avatars().find((x) => x.name === 'Bob').screen);
+    assert(onScreen.z < 1 && onScreen.x > 0 && onScreen.x < 1280 && onScreen.y > 0 && onScreen.y < 800, 'Bob is in Alice\'s view: ' + JSON.stringify(onScreen));
+    for (const p of [a, b]) await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+    await a.screenshot({ path: path.join(SHOTS, 'lan-player-alice.png') });
+    await b.screenshot({ path: path.join(SHOTS, 'lan-player-bob.png') });
+    // Cara leaves: the others drop her avatar
+    await c.context().close();
+    await waitAvatars(a, 1, 'Alice after Cara left');
+    await waitAvatars(b, 1, 'Bob after Cara left');
+    noErrors(a, 'lan A'); noErrors(b, 'lan B');
+    await a.context().close(); await b.context().close();
+  } finally { await srv.stop(); }
+  return '3 clients, avatars + names + colors + HUD, interpolated motion, leave; shots/lan-player-alice.png, shots/lan-player-bob.png';
+});
+
+await test('LAN world sync: host world is the start state; rooms, doorways, lamps and objects sync both ways; late joiner; guest save untouched', async () => {
+  const srv = await startLanServer();
+  try {
+    const a = await lanPage(srv, 'name=Host');
+    // host-only change BEFORE anyone joins: proves guests receive the host's world, not their own
+    await L(a, () => { window.__lobby.enterBuild(); window.__lobby.rooms.create({ x: 0, z: 40, width: 6, depth: 6, name: 'HostRoom' }); window.__lobby.exitBuild(); window.__lobby.lan.flush(); });
+    const b = await lanPage(srv, 'name=Guest&role=guest');
+    // the guest's own single-player save must survive: it was written before joining
+    const names = (p) => L(p, () => window.__lobby.doc().rooms.map((r) => r.name).sort().join(','));
+    await b.waitForFunction(() => window.__lobby.doc().rooms.some((r) => r.name === 'HostRoom'), null, { timeout: 15000 });
+    assert(await L(b, () => window.__lobby.lan.status().world) === 'joined', 'guest joined the shared world');
+
+    // host deletes the lobby ceiling light -> gone (with its glow) for the guest
+    const lampId = await idByTitle(a, 'Ceiling light (Lobby)');
+    await L(a, (id) => { window.__lobby.deleteObject(id); window.__lobby.lan.flush(); }, lampId);
+    await b.waitForFunction((id) => !window.__lobby.byTitle('Ceiling light (Lobby)') && !window.__lobby.lampDecor().glows.some((g) => g.id === id) && window.__lobby.lampDecor().orphans.length === 0, lampId, { timeout: 15000 });
+
+    // guest builds a room + doorway -> host sees both rooms' doors
+    const made = await L(b, () => {
+      window.__lobby.enterBuild();
+      const r = window.__lobby.rooms.create({ x: 6, z: 40, width: 6, depth: 6, name: 'GuestRoom' });
+      const host = window.__lobby.doc().rooms.find((x) => x.name === 'HostRoom');
+      const d = window.__lobby.rooms.addDoorway({ aId: host.id, bId: r.id, worldAlong: 40 });
+      window.__lobby.exitBuild(); window.__lobby.lan.flush();
+      return { room: r.id, door: d?.id };
+    });
+    assert(made.door, 'guest placed a doorway');
+    await a.waitForFunction((id) => { const d = window.__lobby.doc(); const g = d.rooms.find((r) => r.id === id); const h = d.rooms.find((r) => r.name === 'HostRoom'); return g && h && g.layout.doors.length === 1 && h.layout.doors.length === 1; }, made.room, { timeout: 15000 });
+    const hostCon = await L(a, () => window.__lobby.rooms.connections().filter((c) => c.room === 'HostRoom' || c.mateRoom === 'HostRoom').map((c) => [c.room, c.mateRoom]));
+    assert(hostCon.length === 1 && hostCon[0].includes('GuestRoom'), 'host has the HostRoom<->GuestRoom doorway: ' + JSON.stringify(hostCon));
+    // and the host can walk through the guest's doorway (colliders rebuilt from the synced rooms)
+    const walked = await L(a, () => { window.__lobby.setPlayer(1.8, 40, -Math.PI / 2, 0); const end = window.__lobby.walk(['KeyW'], 1.5); return { end, room: window.__lobby.state().room }; });
+    assert(walked.room === made.room, 'host walked through the synced doorway: ' + JSON.stringify(walked));
+
+    // guest turns a lamp off and moves a chair -> host sees both
+    const desk = await idByTitle(b, 'Desk lamp 1');
+    const chair = await idByTitle(b, 'Chair 1');
+    assert(desk && chair, 'example desk lamp + chair exist');
+    await L(b, (id) => { window.__lobby.toggleLamp(id, false); window.__lobby.lan.flush(); }, desk);
+    const lampOn = (p, id) => L(p, (id) => window.__lobby.doc().objects.find((o) => o.id === id).data.light.on, id);
+    const want = await lampOn(b, desk);
+    assert(want === false, 'guest lamp is off locally');
+    await a.waitForFunction((id) => window.__lobby.doc().objects.find((o) => o.id === id).data.light.on === false, desk, { timeout: 15000 });
+    const moved = await L(b, (id) => {
+      window.__lobby.enterBuild(); window.__lobby.build.selectIds([id]); window.__lobby.build.moveSelectionBy(0.5, 0); window.__lobby.exitBuild();
+      window.__lobby.lan.flush();
+      return window.__lobby.doc().objects.find((o) => o.id === id).transform.position.slice();
+    }, chair);
+    await a.waitForFunction(({ id, x }) => Math.abs(window.__lobby.doc().objects.find((o) => o.id === id).transform.position[0] - x) < 1e-6, { id: chair, x: moved[0] }, { timeout: 15000 });
+    const sceneX = await L(a, (id) => window.__lobby.doc().objects.find((o) => o.id === id).transform.position[0], chair);
+    assert(Math.abs(sceneX - moved[0]) < 1e-6, 'host has the moved chair');
+
+    // late joiner gets everything so far
+    const c = await lanPage(srv, 'name=Late&role=guest');
+    await c.waitForFunction(() => { const r = window.__lobby.doc().rooms; return r.some((x) => x.name === 'GuestRoom') && r.some((x) => x.name === 'HostRoom') && !window.__lobby.byTitle('Ceiling light (Lobby)'); }, null, { timeout: 15000 });
+    assert(await names(c) === await names(a), 'late joiner has the same rooms as the host');
+
+    // save format: still schema v2, and the guest's single-player autosave slot was not replaced
+    const exported = JSON.parse(await L(a, () => window.__lobby.exportText()));
+    assert(exported.schemaVersion === 2 && validateV2(exported), 'host export is still a valid v2 save: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+    await b.waitForTimeout(1500);
+    const slots = await L(b, () => ({ guest: !!localStorage.getItem('lobby.lan.guest.v1'), main: localStorage.getItem('lobby.autosave.v1') }));
+    assert(slots.guest, 'guest autosaves the shared world under its own key');
+    assert(!slots.main || (!slots.main.includes('GuestRoom') && !slots.main.includes('HostRoom')), 'the guest\'s single-player autosave was not overwritten by the shared world');
+    for (const p of [a, b, c]) noErrors(p, 'lan world');
+    for (const p of [a, b, c]) await p.context().close();
+  } finally { await srv.stop(); }
+  return 'host seed, delete lamp, room + doorway, lamp toggle, object move, late joiner, v2 export, guest save isolated';
+});
 
 await browser.close(); server.close();
 const failed = results.filter((r) => !r.ok);
