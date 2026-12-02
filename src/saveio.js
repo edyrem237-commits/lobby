@@ -62,6 +62,7 @@ export async function autosaveNow() {
   if (app.readOnly || !app.doc) return;
   if (saving) { autosave(); return; }
   saving = true;
+  const t0 = performance.now();
   try {
     const text = serialize(false);
     updateSizeUI(text.length);
@@ -75,7 +76,7 @@ export async function autosaveNow() {
   } catch (e) {
     $('saveStatus').textContent = 'Autosave failed';
     toast('Autosave failed: ' + e.message, { kind: 'err' });
-  } finally { saving = false; }
+  } finally { saving = false; app.ui?.noteAutosaveMs?.(performance.now() - t0); }
 }
 // Debounce 1.2s after the last edit, then run on an idle/timeout turn so
 // stringify+localStorage do not share the frame that marked the document dirty.

@@ -8,7 +8,8 @@ import { applyRoomCulling, setHighlightIdsFn, isObjectVisible, isRoomVisible, vi
 import {
   applyPixelRatio, updateAdaptive, updateDistanceLod, cameraMoved, shouldRender,
   noteRendered, noteSkipped, setForceRender, perfState, overlayText, recordDt, avgFrameMs,
-  perfInternal,
+  perfInternal, applyQualityPreset, setContinuous, isContinuous, updateProfilerPanel,
+  bindProfilerControls, noteSystems, noteAutosaveMs,
 } from './world/perf.js';
 import { renderPaper } from './world/paperRender.js';
 import * as I from './interact.js';
@@ -47,13 +48,14 @@ function resize() {
   const w = window.innerWidth, h = Math.max(1, window.innerHeight);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  app.ui?.resizePlanCamera?.();
   const changed = applyPixelRatio(renderer);
   if (!changed) return;
   requestRender();
   // setSize clears the drawing buffer. Redraw in this turn so the browser
   // never presents a black frame (on-demand rendering would otherwise skip).
   if (app.doc && app.scene) {
-    renderer.render(scene, camera);
+    renderer.render(scene, app.camera || camera);
     noteRendered(renderer, null);
   }
 }
@@ -62,7 +64,7 @@ window.addEventListener('resize', resize);
 // ---------- UI hooks used by modules (avoids import cycles) ----------
 app.ui = {
   openObject, resumeWalk, deleteWithUndo: I.deleteWithUndo, pickImageFile,
-  refreshRoomName, buildSelectIds: selectIds, buildFocus,
+  refreshRoomName, buildSelectIds: selectIds, buildFocus, noteAutosaveMs,
 };
 
 function refreshRoomName() {
@@ -222,10 +224,27 @@ function togglePerfOverlay(on) {
   const s = app.doc.settings;
   s.showFps = on == null ? !s.showFps : !!on;
   show('fps', s.showFps);
-  if (s.showFps) $('fps').textContent = overlayText();
+  if (s.showFps) {
+    bindProfilerControls({ applyPreset: (q) => applyPreset(q), onContinuous: (v) => setContinuousMode(v) });
+    updateProfilerPanel();
+  }
   markDirty('settings');
   requestRender();
   if (isShown('settings')) applySettingsUI();
+}
+function applyPreset(q) {
+  applyQualityPreset(q, { resize });
+  markDirty('settings');
+  applySettingsUI();
+  requestRender();
+  return perfState();
+}
+function setContinuousMode(v) {
+  const on = setContinuous(v);
+  const box = $('setContinuous');
+  if (box) box.checked = on;
+  requestRender();
+  return on;
 }
 
 function runAction(id, e) {
@@ -367,6 +386,10 @@ function applySettingsUI() {
   $('setPixelCap').value = perf.pixelRatioCap ?? 1.5;
   $('setPixelCapVal').textContent = (perf.pixelRatioCap ?? 1.5).toFixed(2);
   $('setAdaptive').checked = perf.adaptiveRes !== false;
+  if ($('setQualityPreset')) $('setQualityPreset').value = perf.qualityPreset || 'auto';
+  if ($('setContinuous')) $('setContinuous').checked = isContinuous();
+  if ($('fpsContinuous')) $('fpsContinuous').checked = isContinuous();
+  if ($('fpsPreset') && (perf.qualityPreset || s.quality)) $('fpsPreset').value = perf.qualityPreset || s.quality;
   $('btnSaveFile').disabled = !S.store.fsSupported();
   $('btnSaveFile').title = S.store.fsSupported() ? 'Pick a file; every autosave also writes there' : 'Your browser has no File System Access API; use Export';
   $('storageInfo').textContent = `Schema v${SCHEMA_VERSION} · app ${APP_VERSION} · save ${fmtBytes(S.lastSize)} · autosaves to this browser${S.store.hasFileHandle() ? ' and ' + S.store.fileHandleName() : ''}.`;
@@ -377,8 +400,10 @@ $('setInvert').onchange = () => setS((s) => (s.invertY = $('setInvert').checked)
 $('setFov').oninput = () => setS((s) => { s.fov = +$('setFov').value; camera.fov = s.fov; camera.updateProjectionMatrix(); });
 $('setQuality').onchange = () => setS((s) => { s.quality = $('setQuality').value; try { localStorage.setItem('lobby.qualityHint', s.quality === 'auto' ? 'medium' : s.quality); } catch {} setQuality(s.quality); resize(); requestRender(); });
 $('setPreset').onchange = () => setS((s) => (s.lighting.preset = $('setPreset').value));
-$('setShadows').onchange = () => setS((s) => { s.lighting.shadows = $('setShadows').checked; applyShadows(); if (s.lighting.shadows && s.quality !== 'high' && s.quality !== 'auto') toast('Shadows render on High or Auto quality'); requestRender(); });
-$('setFps').onchange = () => setS((s) => { s.showFps = $('setFps').checked; show('fps', s.showFps); requestRender(); });
+$('setShadows').onchange = () => setS((s) => { s.lighting.shadows = $('setShadows').checked; applyShadows(); if (s.lighting.shadows && s.quality !== 'high' && s.quality !== 'ultra' && s.quality !== 'auto') toast('Shadows render on High, Ultra, or Auto quality'); requestRender(); });
+$('setFps').onchange = () => setS((s) => { s.showFps = $('setFps').checked; show('fps', s.showFps); if (s.showFps) { bindProfilerControls({ applyPreset: (q) => applyPreset(q), onContinuous: (v) => setContinuousMode(v) }); updateProfilerPanel(); } requestRender(); });
+if ($('setQualityPreset')) $('setQualityPreset').onchange = () => applyPreset($('setQualityPreset').value);
+if ($('setContinuous')) $('setContinuous').onchange = () => setContinuousMode($('setContinuous').checked);
 $('setCulling').onchange = () => setS((s) => { s.performance = s.performance || {}; s.performance.culling = $('setCulling').checked; requestRender(); });
 $('setMaxLights').onchange = () => setS((s) => {
   s.performance = s.performance || {};
@@ -427,7 +452,9 @@ function tick() {
     if (app.mode === 'walk' && frame % 2 === 0) I.updateHover();
     if (app.mode !== 'walk') { show('tooltip', false); }
     show('crosshair', app.mode === 'walk' && app.locked);
-    const moved = cameraMoved(camera, player);
+    const cam = app.camera || camera;
+    const physicsMs = performance.now() - u0;
+    const moved = cameraMoved(cam, player);
     if (moved) requestRender();
     // Adaptive pixel ratio must be applied BEFORE render. Doing it after
     // renderer.render (v0.7.5) left a cleared, fully black back buffer until
@@ -443,14 +470,20 @@ function tick() {
       highlightsOn: highlightIds().length > 0,
     }) || bufferResized;
     if (renderNow) {
+      const l0 = performance.now();
       updateLighting(dt, t);
-      applyRoomCulling(camera);
-      if (frame % 15 === 0) updateDistanceLod(camera, { build: app.mode === 'build' });
+      const l1 = performance.now();
+      applyRoomCulling(cam);
+      const c1 = performance.now();
+      if (frame % 15 === 0) updateDistanceLod(cam, { build: app.mode === 'build' });
+      const d1 = performance.now();
       pulseHighlights(t);
       updateOffscreenArrow();
       const u1 = performance.now();
-      renderer.render(scene, camera);
-      app.perf = { updateMs: u1 - u0, renderSubmitMs: performance.now() - u1 };
+      renderer.render(scene, cam);
+      const r1 = performance.now();
+      app.perf = { updateMs: u1 - u0, renderSubmitMs: r1 - u1 };
+      noteSystems({ physics: physicsMs, lighting: l1 - l0, culling: c1 - l1, lod: d1 - c1, render: r1 - u1, ui: 0, other: u1 - d1 });
       perfSamples.push(app.perf); if (perfSamples.length > 120) perfSamples.shift();
       recordDt(dt);
       noteRendered(renderer, null);
@@ -470,10 +503,10 @@ function tick() {
     if (frameCapture) frameCapture.push(sampleView());
   }
   frameTimes.push(dt); if (frameTimes.length > 120) frameTimes.shift();
-  if (app.doc?.settings.showFps && frame % 20 === 0) {
-    const avg = recordAvg();
-    const idle = !app.needsRender && !I.tweensActive() && !app.carrying;
-    $('fps').textContent = idle && perfState().skipped > 2 ? `${overlayText()} · idle` : overlayText();
+  if (app.doc?.settings.showFps && frame % 8 === 0) {
+    const ui0 = performance.now();
+    updateProfilerPanel();
+    noteSystems({ ui: performance.now() - ui0 });
   }
   requestAnimationFrame(tick);
 }
@@ -662,7 +695,7 @@ window.__lobby = {
   rebuildColliders,
   importAndPlace,
   requestRender,
-  syncView() { requestRender(); applyRoomCulling(camera); updateDistanceLod(camera, { build: app.mode === 'build' }); renderer.render(scene, camera); noteRendered(renderer, null); return this.perf(); },
+  syncView() { const cam = app.camera || camera; requestRender(); applyRoomCulling(cam); updateDistanceLod(cam, { build: app.mode === 'build' }); renderer.render(scene, cam); noteRendered(renderer, null); return this.perf(); },
   perf: () => ({ ...perfState(), showFps: !!app.doc?.settings.showFps, shadows: !!app.doc?.settings.lighting?.shadows, settings: JSON.parse(JSON.stringify(app.doc?.settings?.performance || {})) }),
   setPerf(opts = {}) {
     const s = app.doc.settings;
@@ -674,13 +707,19 @@ window.__lobby = {
     if ('showFps' in opts) { s.showFps = !!opts.showFps; show('fps', s.showFps); }
     if ('shadows' in opts) { s.lighting.shadows = !!opts.shadows; applyShadows(); }
     if ('quality' in opts) { s.quality = opts.quality; setQuality(s.quality); }
-    markDirty('settings'); resize(); requestRender(); applyRoomCulling(camera);
+    if ('qualityPreset' in opts) applyQualityPreset(opts.qualityPreset, { resize });
+    if ('continuous' in opts) setContinuousMode(!!opts.continuous);
+    markDirty('settings'); resize(); requestRender(); applyRoomCulling(app.camera || camera);
     return this.perf();
   },
   visibleRooms,
   isRoomVisible,
   isObjectVisible,
   togglePerfOverlay,
+  applyQualityPreset: (q) => applyPreset(q),
+  setContinuous: (v) => setContinuousMode(v),
+  profiler: () => ({ ...perfState(), overlay: !!app.doc?.settings.showFps, text: overlayText() }),
+  rooms: buildApi.rooms,
   sampleView,
   startFrameCapture() { frameCapture = []; return true; },
   stopFrameCapture() { const rows = frameCapture || []; frameCapture = null; return rows; },

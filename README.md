@@ -108,6 +108,12 @@ tests/run.mjs              Playwright tests · tests/fixtures (v0 draft, v1, fut
 shots/                     screenshots from the tests
 ```
 
+## App 0.8.0
+
+F3 is a profiler (FPS, frame-time graph, per-system CPU, draw calls, triangles, textures/geometries, pixel ratio, quality tier, on-demand vs continuous). Quality presets: Auto / Low / Medium / High / Ultra. High and Ultra raise the pixel-ratio cap and enable shadows; Low stays software-GPU friendly. An optional continuous / benchmark toggle keeps rendering every frame (still vsync-limited by the browser).
+
+Build mode can create rooms (drag a rectangle or type W × D × H), resize, move and delete them with undo, and cut doorways (snapped to shared walls) and windows. Each room has a name and floor / wall / ceiling colors. Colliders, room culling, lighting and surface snap update with the new rooms. A top-down orthographic plan view is available. Saves stay on schema v2 (additive `ceilingColor` and `windows`).
+
 ## Releases
 
 Approved versions get a git tag (for example `v0.7.6`). `index.html` on `main` is the live build, and GitHub Pages serves it from the repository root.

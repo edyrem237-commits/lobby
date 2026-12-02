@@ -37,7 +37,22 @@
   <div id="tooltip" class="hidden"></div>
   <div id="carryHint" class="hidden">Release to drop · aim at a wall/board to pin it</div>
   <div id="offArrow" class="hidden">➤</div>
-  <div id="fps" class="hidden"></div>
+  <div id="fps" class="hidden profiler">
+    <div id="fpsHead"></div>
+    <canvas id="fpsGraph" width="280" height="48"></canvas>
+    <div id="fpsSystems"></div>
+    <div id="fpsMem"></div>
+    <div id="fpsControls">
+      <label>Quality <select id="fpsPreset">
+        <option value="auto">Auto</option>
+        <option value="low">Low</option>
+        <option value="medium">Medium</option>
+        <option value="high">High</option>
+        <option value="ultra">Ultra</option>
+      </select></label>
+      <label><input type="checkbox" id="fpsContinuous"> Uncapped / continuous benchmark</label>
+    </div>
+  </div>
   <div id="lockHint" class="hidden"></div>
   <div id="startOverlay" class="overlay">
     <div class="card start">
@@ -63,14 +78,16 @@
       <div class="tabs"><button id="tabGeneral" class="tab on" data-tab="general">General</button><button id="tabPerformance" class="tab" data-tab="performance">Performance</button><button id="tabControls" class="tab" data-tab="controls">Controls</button></div>
       <div id="paneControls" class="pane hidden"></div>
       <div id="panePerformance" class="pane hidden">
-      <label>Quality <select id="setQuality"><option value="low">Low (no real lights, glow only)</option><option value="medium">Medium (4 real lights)</option><option value="high">High (8 real lights)</option><option value="auto">Auto (adjusts lights from frame time)</option></select></label>
+      <label>Quality <select id="setQuality"><option value="low">Low (no real lights, glow only)</option><option value="medium">Medium (4 real lights)</option><option value="high">High (8 real lights)</option><option value="ultra">Ultra (8 lights, full pixel ratio, 1024 shadows)</option><option value="auto">Auto (adjusts lights from frame time)</option></select></label>
       <label><input type="checkbox" id="setShadows"> Shadows (High/Auto, one nearby light, modest map)</label>
       <label><input type="checkbox" id="setCulling"> Room / doorway culling</label>
       <label>Max real lights <select id="setMaxLights"><option value="">Follow quality</option><option value="0">0</option><option value="2">2</option><option value="4">4</option><option value="6">6</option><option value="8">8</option></select></label>
-      <label>Pixel ratio cap <input type="range" id="setPixelCap" min="0.75" max="2" step="0.25"><span id="setPixelCapVal"></span></label>
+      <label>Quality preset <select id="setQualityPreset"><option value="auto">Auto</option><option value="low">Low (SwiftShader-friendly)</option><option value="medium">Medium</option><option value="high">High (full pixel ratio, shadows)</option><option value="ultra">Ultra (cap 3, 1024 shadows)</option></select></label>
+      <label>Pixel ratio cap <input type="range" id="setPixelCap" min="0.75" max="3" step="0.25"><span id="setPixelCapVal"></span></label>
       <label><input type="checkbox" id="setAdaptive"> Adaptive resolution when FPS drops</label>
-      <label><input type="checkbox" id="setFps"> Show FPS / draw-call overlay (<kbd>F3</kbd>)</label>
-      <p class="small">Culling draws only the room you are in, plus rooms you can see through a doorway. Build mode and search highlights stay unculled. Pixel ratio is capped (default 1.5). SwiftShader / software GPUs will still look slow; these numbers are for comparing settings.</p>
+      <label><input type="checkbox" id="setFps"> Show profiler overlay (<kbd>F3</kbd>)</label>
+      <label><input type="checkbox" id="setContinuous"> Uncapped / continuous benchmark (still vsync-limited by the browser)</label>
+      <p class="small">Culling draws only the room you are in, plus rooms you can see through a doorway. Build mode and search highlights stay unculled. High/Ultra raise the pixel-ratio cap and turn adaptive resolution off so a strong GPU can use the full device pixel ratio and shadows. Low stays SwiftShader-friendly (no real lights, cap 1). F3 shows frame time, per-system CPU, draw calls, and the current render mode.</p>
       </div>
       <div id="paneGeneral" class="pane">
       <label>Mouse sensitivity <input type="range" id="setSens" min="0.2" max="3" step="0.05"><span id="setSensVal"></span></label>

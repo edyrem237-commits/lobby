@@ -1,7 +1,9 @@
 // Scene assembly: rooms, object records, colliders, link strings, highlight outlines.
 import * as THREE from 'three';
-import { app } from '../state.js';
+import { app, requestRender } from '../state.js';
 import { buildRoom, roomAt, disposeRoomRuntime } from './rooms.js';
+import { invalidatePortals } from './culling.js';
+import { deepClone } from '../util.js';
 import { createRecord, disposeRecord, footprints, applyTransform } from './objects.js';
 
 export function clearWorld() {
@@ -23,6 +25,68 @@ export function loadWorld(doc) {
   for (const obj of doc.objects) createRecord(obj);
   rebuildColliders();
   rebuildLinks();
+}
+
+export function rebuildRoom(room) {
+  const old = app.roomRuntime.get(room.id);
+  if (old) {
+    app.scene.remove(old.group);
+    disposeRoomRuntime(old);
+  }
+  const rr = buildRoom(room);
+  app.scene.add(rr.group);
+  app.roomRuntime.set(room.id, rr);
+  const hideCeil = app.mode === 'build' || app._planView;
+  rr.ceilings.forEach((c) => (c.visible = !hideCeil));
+  rebuildColliders();
+  invalidatePortals();
+  requestRender();
+  return rr;
+}
+
+export function captureRoomsSnapshot() {
+  return {
+    rooms: deepClone(app.doc.rooms),
+    objects: app.doc.objects.map((o) => ({
+      id: o.id,
+      roomId: o.roomId,
+      position: (o.transform?.position || [0, 0, 0]).slice(),
+      rotation: (o.transform?.rotation || [0, 0, 0]).slice(),
+    })),
+  };
+}
+
+export function applyRoomsSnapshot(snap) {
+  if (!snap?.rooms) return;
+  app.doc.rooms = deepClone(snap.rooms);
+  const keep = new Set(app.doc.rooms.map((r) => r.id));
+  for (const [id, rr] of [...app.roomRuntime]) {
+    if (!keep.has(id)) {
+      app.scene.remove(rr.group);
+      disposeRoomRuntime(rr);
+      app.roomRuntime.delete(id);
+    }
+  }
+  for (const room of app.doc.rooms) rebuildRoom(room);
+  for (const o of (snap.objects || [])) {
+    const obj = app.doc.objects.find((x) => x.id === o.id);
+    const rec = app.objects.get(o.id);
+    if (obj) {
+      obj.roomId = o.roomId;
+      obj.transform.position = o.position.slice();
+      obj.transform.rotation = o.rotation.slice();
+    }
+    if (rec) {
+      rec.obj.roomId = o.roomId;
+      rec.root.position.fromArray(o.position);
+      rec.root.rotation.set(o.rotation[0] || 0, o.rotation[1] || 0, o.rotation[2] || 0, 'YXZ');
+      rec.root.updateMatrixWorld(true);
+    }
+  }
+  rebuildColliders();
+  invalidatePortals();
+  requestRender();
+  app.ui?.refreshRoomName?.();
 }
 
 export function rebuildColliders() {

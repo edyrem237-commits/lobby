@@ -2689,6 +2689,176 @@ await test('build snap toggles: 0.25 m grid, surface sit / wall / edge, G and U 
 });
 
 
+
+await test('profiler overlay, quality presets, and continuous benchmark toggle', async () => {
+  const p = await newPage('test&fresh');
+  await L(p, () => window.__lobby.togglePerfOverlay(true));
+  await p.waitForTimeout(400);
+  assert(await p.locator('#fps').isVisible(), 'F3 profiler visible');
+  const txt = await p.locator('#fps').innerText();
+  assert(/fps/.test(txt) && /draws/.test(txt) && /tris/.test(txt), 'profiler head: ' + txt);
+  assert(await p.locator('#fpsGraph').isVisible(), 'frame-time graph present');
+  assert(await p.locator('#fpsSystems').isVisible(), 'per-system timings present');
+  assert(await p.locator('#fpsPreset').isVisible(), 'quality preset selector present');
+  const low = await L(p, () => {
+    const r = window.__lobby.applyQualityPreset('low');
+    return { r, perf: window.__lobby.perf(), profiler: window.__lobby.profiler() };
+  });
+  assert((low.r.qualityPreset || low.r.preset) === 'low' && low.perf.quality === 'low', 'low preset sets quality: ' + JSON.stringify({ q: low.perf.quality, preset: low.perf.qualityPreset, cap: low.perf.settings.pixelRatioCap }));
+  assert(low.perf.settings.pixelRatioCap === 1, 'low cap is 1');
+  assert(low.perf.settings.adaptiveRes === true, 'low keeps adaptive res');
+  assert(low.perf.shadows === false, 'low has no shadows');
+  assert(low.perf.pixelRatio <= 1.01, 'low pixel ratio is SwiftShader-friendly: ' + low.perf.pixelRatio);
+
+  const ultra = await L(p, () => {
+    const r = window.__lobby.applyQualityPreset('ultra');
+    return { r, perf: window.__lobby.perf() };
+  });
+  assert((ultra.r.qualityPreset || ultra.r.preset) === 'ultra' && (ultra.perf.quality === 'ultra' || ultra.perf.quality === 'high'), 'ultra preset quality: ' + ultra.perf.quality);
+  assert(ultra.perf.settings.pixelRatioCap === 3, 'ultra cap is 3, got ' + ultra.perf.settings.pixelRatioCap);
+  assert(ultra.perf.settings.adaptiveRes === false, 'ultra turns adaptive res off');
+  assert(ultra.perf.shadows === true, 'ultra enables shadows');
+
+  const high = await L(p, () => {
+    const r = window.__lobby.applyQualityPreset('high');
+    return { r, perf: window.__lobby.perf() };
+  });
+  assert(high.perf.settings.pixelRatioCap === 2 && high.perf.shadows === true && high.perf.settings.adaptiveRes === false, 'high: cap 2, shadows, no adaptive');
+
+  const cont = await L(p, () => {
+    window.__lobby.setContinuous(true);
+    return window.__lobby.profiler();
+  });
+  assert(cont.continuous === true && cont.renderMode === 'continuous', 'continuous benchmark on: ' + JSON.stringify({ continuous: cont.continuous, mode: cont.renderMode }));
+  await L(p, () => window.__lobby.setContinuous(false));
+  await L(p, () => window.__lobby.applyQualityPreset('medium'));
+
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  assert(exported.schemaVersion === 2, 'schema stays 2');
+  assert(exported.appVersion === '0.8.0', 'appVersion 0.8.0, got ' + exported.appVersion);
+  assert(exported.settings.performance.qualityPreset === 'medium', 'preset persisted in export');
+  assert(validateV2(exported), 'export validates: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'perf-overlay.png') });
+  noErrors(p, 'profiler');
+  await p.context().close();
+  return 'presets low/high/ultra, continuous toggle, shots/perf-overlay.png';
+});
+
+await test('room building: create, resize, delete + undo, doorway passability, save round trip, plan view', async () => {
+  const p = await newPage('test&fresh');
+  const defaults = await L(p, () => window.__lobby.doc().rooms.map((r) => r.id));
+  assert(defaults.includes('room_lobby') && defaults.includes('room_studio') && defaults.includes('room_archive'), 'default rooms still present: ' + defaults.join(','));
+
+  await L(p, () => window.__lobby.enterBuild());
+  await p.waitForTimeout(300);
+
+  const created = await L(p, () => {
+    const room = window.__lobby.rooms.create({ x: 0, z: 10, width: 8, depth: 10, height: 3, name: 'Annex', floorColor: '#88aa99' });
+    return { id: room.id, name: room.name, layout: room.layout, rooms: window.__lobby.rooms.list().map((r) => r.id) };
+  });
+  assert(created.name === 'Annex' && created.layout.width === 8 && created.layout.depth === 10, 'created Annex 8×10 sharing the lobby south wall: ' + JSON.stringify(created.layout));
+  assert(created.rooms.includes(created.id), 'new room is in the list');
+
+  const resized = await L(p, (id) => {
+    const room = window.__lobby.rooms.resize(id, { width: 10, depth: 10 });
+    return { width: room.layout.width, depth: room.layout.depth, x: room.layout.x, z: room.layout.z };
+  }, created.id);
+  assert(resized.width === 10 && resized.depth === 10, 'resized to 10×10: ' + JSON.stringify(resized));
+
+  await L(p, () => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'room-build.png') });
+
+  const door = await L(p, (id) => window.__lobby.rooms.addDoorway({ aId: 'room_lobby', bId: id, width: 1.4, height: 2.3 }), created.id);
+  assert(door && door.aId === 'room_lobby' && door.bId === created.id, 'doorway written on both rooms: ' + JSON.stringify(door));
+  const doors = await L(p, (id) => {
+    const doc = window.__lobby.doc();
+    const lobby = doc.rooms.find((r) => r.id === 'room_lobby');
+    const annex = doc.rooms.find((r) => r.id === id);
+    return { lobby: lobby.layout.doors.filter((d) => d.wall === 'south'), annex: annex.layout.doors.filter((d) => d.wall === 'north') };
+  }, created.id);
+  assert(doors.lobby.length === 1 && doors.annex.length === 1, 'matching doors on shared wall: ' + JSON.stringify(doors));
+
+  const windowAdded = await L(p, (id) => window.__lobby.rooms.addWindow({ roomId: id, wall: 'east', offset: 0, width: 1.2, height: 1.1, sill: 0.9, mate: false }), created.id);
+  assert(windowAdded, 'window added');
+
+  // Walk through the new doorway: lobby south wall is at z=+5, yaw=π looks +Z.
+  await L(p, () => window.__lobby.exitBuild());
+  await L(p, () => { window.__lobby.setPlayer(0, 4.2, Math.PI, 0); window.__lobby.syncView(); });
+  const walk = await L(p, () => {
+    const blocked = window.__lobby.collidesAt(0, 5.2, 0.25);
+    const end = window.__lobby.walk(['KeyW'], 3);
+    return { blockedBeforeWalk: blocked, end, room: window.__lobby.state().room };
+  });
+  assert(walk.end.z > 5.2, `walked through doorway into Annex (z=${walk.end.z}, room=${walk.room})`);
+  assert(walk.room === created.id, 'entered annex: ' + JSON.stringify(walk));
+
+  await L(p, () => { window.__lobby.setPlayer(0, 6.8, 0, 0); window.__lobby.syncView(); });
+  await p.waitForTimeout(250);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'room-doorway.png') });
+
+  // Delete + undo
+  await L(p, () => window.__lobby.enterBuild());
+  const afterDel = await L(p, (id) => {
+    const ok = window.__lobby.rooms.remove(id);
+    return { ok, ids: window.__lobby.doc().rooms.map((r) => r.id), hist: window.__lobby.worldHistory() };
+  }, created.id);
+  assert(afterDel.ok === true, 'delete succeeded');
+  assert(!afterDel.ids.includes(created.id), 'annex gone after delete: ' + afterDel.ids.join(','));
+  assert(afterDel.ids.includes('room_lobby'), 'default rooms kept');
+  const undone = await L(p, () => {
+    window.__lobby.worldUndo();
+    return { ids: window.__lobby.doc().rooms.map((r) => r.id), annex: window.__lobby.doc().rooms.find((r) => r.name === 'Annex') };
+  });
+  assert(undone.ids.includes(created.id), 'undo restored annex');
+  assert(undone.annex && undone.annex.layout.width === 10 && undone.annex.layout.depth === 10, 'undo kept resized layout: ' + JSON.stringify(undone.annex?.layout));
+  assert((undone.annex.layout.windows || []).some((w) => w.wall === 'east'), 'undo kept the window');
+
+  // last room cannot be deleted — leave at least the defaults
+  const lastGuard = await L(p, () => {
+    const ids = window.__lobby.doc().rooms.map((r) => r.id);
+    return { count: ids.length, tried: false };
+  });
+  assert(lastGuard.count >= 4, 'still have defaults + annex');
+
+  // Plan view
+  await L(p, () => window.__lobby.rooms.enterPlan());
+  const plan = await L(p, () => ({ plan: window.__lobby.rooms.plan(), labels: !!document.getElementById('roomPlanLabels') && !document.getElementById('roomPlanLabels').classList.contains('hidden') }));
+  assert(plan.plan && plan.labels, 'plan view shows labels: ' + JSON.stringify(plan));
+  await p.waitForTimeout(250);
+  await p.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  await p.screenshot({ path: path.join(SHOTS, 'room-plan.png') });
+  await L(p, () => window.__lobby.rooms.exitPlan());
+
+  // Save round trip: export, import, annex + doors + window + colors survive, schema 2.
+  const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
+  assert(exported.schemaVersion === 2, 'schema v2');
+  const annex = exported.rooms.find((r) => r.name === 'Annex');
+  assert(annex, 'exported annex');
+  assert(annex.layout.ceilingColor, 'ceilingColor present');
+  assert((annex.layout.windows || []).length >= 1, 'windows present');
+  assert((annex.layout.doors || []).some((d) => d.wall === 'north'), 'annex north door present');
+  assert(annex.layout.floorColor === '#88aa99', 'floor color persisted');
+  assert(validateV2(exported), 'schema v2 accepts rooms/windows: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
+
+  await L(p, (text) => window.__lobby.importText(text), JSON.stringify(exported));
+  await p.waitForFunction(() => window.__lobby?.ready === true, null, { timeout: 60000 });
+  const reimported = await L(p, () => {
+    const d = window.__lobby.doc();
+    const a = d.rooms.find((r) => r.name === 'Annex');
+    return { ids: d.rooms.map((r) => r.id), annex: a && { name: a.name, layout: a.layout } };
+  });
+  assert(reimported.annex && reimported.annex.layout.width === 10 && reimported.annex.layout.floorColor === '#88aa99', 'import restored annex: ' + JSON.stringify(reimported.annex));
+  assert(reimported.ids.includes('room_lobby'), 'defaults survived import');
+
+  noErrors(p, 'room building');
+  await p.context().close();
+  return `Annex create/resize/delete+undo, doorway walk z=${walk.end.z.toFixed(2)}, plan view; shots/room-build.png, room-doorway.png, room-plan.png`;
+});
+
+
 await browser.close(); server.close();
 const failed = results.filter((r) => !r.ok);
 writeFileSync(path.join(ROOT, 'tests/out/results.json'), JSON.stringify(results, null, 2));

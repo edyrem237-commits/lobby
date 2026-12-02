@@ -29,11 +29,12 @@ Settings, content (`objects`, `links`, `assets`) and layout (`rooms`) are separa
 ```json
 { "id": "room_lobby", "name": "Lobby",
   "layout": { "x": 0, "z": 0, "width": 12, "depth": 10, "height": 3,
-              "floorColor": "#cdbfa8", "wallColor": "#ece6da",
-              "doors": [ { "wall": "east", "offset": 0, "width": 1.4, "height": 2.3 } ] },
+              "floorColor": "#cdbfa8", "wallColor": "#ece6da", "ceilingColor": "#f7f5f0",
+              "doors": [ { "wall": "east", "offset": 0, "width": 1.4, "height": 2.3 } ],
+              "windows": [ { "wall": "north", "offset": 0, "width": 1.2, "height": 1.2, "sill": 0.9 } ] },
   "ambient": { "level": 0.65, "color": "#fff4e6" } }
 ```
-Units are meters. `x`/`z` is the room center; north is −Z. A doorway is a gap in a wall at `offset` meters from the wall's center. Two rooms that share a doorway list it on both sides.
+Units are meters. `x`/`z` is the room center; north is −Z. A doorway is a gap in a wall at `offset` meters from the wall's center. Two rooms that share a doorway list it on both sides. `ceilingColor` and `windows` are optional (app 0.8.0, additive). A window is `{ wall, offset, width, height, sill }` with `sill` the height of the solid wall under the opening (default 0.9 m). Missing fields are filled on load; existing default rooms stay valid.
 
 ## Objects
 
@@ -196,3 +197,8 @@ Font files the user imports are regular entries in `assets` with `kind: "font"`,
 ## Additions in app 0.7.8 (still schema version 2, additive only)
 
 No schema version bump. `settings.build` is an optional object with `grid` (boolean), `gridSize` (meters, default 0.25), `rotateStep` (degrees, default 15), `surface` (boolean), and `surfaceThreshold` (meters, default 0.15). Missing object is filled on load. `settings.snap` stays as a boolean mirror of `settings.build.grid` so older app versions still see a snap flag. If a pre-0.7.8 save had `snap: false` and no `settings.build`, load keeps grid snap off.
+
+
+## Additions in app 0.8.0 (still schema version 2, additive only)
+
+No schema version bump. Room `layout` may include `ceilingColor` (hex, default `#f7f5f0`) and `windows` (array of `{ wall, offset, width, height, sill }`). Missing fields are filled on load; older saves without them keep working. Settings may include `performance.qualityPreset` (`auto` | `low` | `medium` | `high` | `ultra`), which is the bundled quality preset (pixel-ratio cap, adaptive resolution, shadows). `settings.quality` may also be `ultra`. Unknown fields are still preserved.

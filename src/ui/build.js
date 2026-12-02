@@ -6,9 +6,14 @@ import { app, markDirty, canEdit, requestRender } from '../state.js';
 import { $, show, toast } from './dom.js';
 import { player, syncCamera } from '../player.js';
 import { storeTransform, rebuildRecord, refreshLamp, refreshPaper, refreshDeckTitle } from '../world/objects.js';
-import { addObject, removeObject, rebuildColliders, rebuildLinks, updateRoomId, makeOutline, removeOutline, setCeilingsVisible, worldCenter } from '../world/world.js';
+import { addObject, removeObject, rebuildColliders, rebuildLinks, updateRoomId, makeOutline, removeOutline, setCeilingsVisible, worldCenter, rebuildRoom } from '../world/world.js';
 import { snapshotRecords, pushDelete, worldUndo, worldRedo } from './worldHistory.js';
-import { buildRoom, roomAt } from '../world/rooms.js';
+import { roomAt } from '../world/rooms.js';
+import {
+  initRoomBuild, roomPointerDown, roomPointerMove, roomPointerUp, roomKey,
+  renderRoomBuilder, selectRoom, selectedRoomId, exitPlanView, disposeRoomBuild,
+  tickPlanLabels, roomBuildApi, setRoomTool, roomTool, resizePlanCamera,
+} from './roomBuild.js';
 import { FURNITURE_DEFAULTS, FURNITURE_KINDS, LAMP_KINDS, BULB_PRESETS, isLampKind, defaultFlashcardsData } from '../save/schema.js';
 import { parseLength, uid, nowISO, deepClone, escapeHTML } from '../util.js';
 import { typeLabel, duplicate } from '../interact.js';
@@ -36,7 +41,19 @@ export function initBuild() {
   group('Lights', LAMP_KINDS);
   const h = document.createElement('h4'); h.textContent = 'Boards & papers'; box.appendChild(h);
   for (const [label, fn] of [['＋ Whiteboard (stand)', () => placeSpecial('stand')], ['＋ Pinboard', () => placeSpecial('pinboard')], ['＋ Paper', () => placeSpecial('paper')], ['＋ Flashcards', () => placeSpecial('flashcards')]]) { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; box.appendChild(b); }
-  if (app.ui) app.ui.syncSnapUi = syncSnapUi;
+  if (app.ui) { app.ui.syncSnapUi = syncSnapUi; app.ui.resizePlanCamera = resizePlanCamera; }
+  const roomsHead = document.createElement('h4'); roomsHead.textContent = 'Rooms'; box.appendChild(roomsHead);
+  for (const [label, tool] of [['＋ New room (drag)', 'create'], ['＋ Doorway', 'door'], ['＋ Window', 'window']]) {
+    const b = document.createElement('button'); b.textContent = label; b.onclick = () => setRoomTool(tool); box.appendChild(b);
+  }
+  const planBtn = document.createElement('button'); planBtn.id = 'btnPlanView'; planBtn.textContent = 'Plan view'; planBtn.onclick = () => roomBuildApi.togglePlan(); box.appendChild(planBtn);
+  initRoomBuild({
+    getControls: () => B.controls,
+    setControlsEnabled: (v) => { if (B.controls) B.controls.enabled = !!v; },
+    renderPanel: () => renderPanel(),
+    selectObjects: (ids) => selectIds(ids),
+    hasObjectSelection: () => B.sel.length > 0,
+  });
   syncSnapUi();
 }
 
@@ -92,6 +109,7 @@ export function enterBuild() {
   B.controls.maxPolarAngle = Math.PI * 0.47; B.controls.minDistance = 2; B.controls.maxDistance = 45;
   B.controls.addEventListener('change', () => requestRender());
   B.controls.update();
+  selectRoom(app.currentRoomId, { render: false });
   renderPanel();
   $('btnBuild').classList.add('on');
   syncSnapUi();
@@ -99,6 +117,9 @@ export function enterBuild() {
 
 export function exitBuild() {
   if (app.mode !== 'build') return;
+  exitPlanView();
+  disposeRoomBuild();
+  selectRoom(null, { render: false });
   selectIds([]);
   B.controls?.dispose(); B.controls = null;
   setCeilingsVisible(true);
@@ -111,7 +132,7 @@ export function exitBuild() {
   app.ui.resumeWalk();
 }
 
-export function updateBuild() { B.controls?.update(); }
+export function updateBuild() { B.controls?.update(); tickPlanLabels(); }
 
 // ---------- selection ----------
 export function selectIds(ids, additive = false) {
@@ -120,6 +141,7 @@ export function selectIds(ids, additive = false) {
   for (const [id, o] of B.outlines) if (!next.includes(id) || app.objects.get(id)?.root !== o.parent) { removeOutline(o); B.outlines.delete(id); }
   B.sel = next.filter((id) => app.objects.has(id));
   for (const id of B.sel) if (!B.outlines.has(id)) B.outlines.set(id, makeOutline(app.objects.get(id), '#ffd84d'));
+  if (B.sel.length) selectRoom(null, { render: false });
   renderPanel();
 }
 export const buildSelection = () => [...B.sel];
@@ -162,6 +184,11 @@ function planePoint(e, y) {
 
 function onDown(e) {
   if (app.mode !== 'build' || e.button !== 0) return;
+  // Object picks win over room-floor selection so furniture can still be clicked.
+  // Create / doorway / window tools keep the click first.
+  if (roomTool() !== 'select') {
+    if (roomPointerDown(e)) return;
+  }
   const rec = pick(e);
   B.down = { x: e.clientX, y: e.clientY, rec, shift: e.shiftKey };
   if (rec) {
@@ -172,9 +199,12 @@ function onDown(e) {
     const y = rec.root.position.y;
     const p0 = planePoint(e, y);
     if (p0) { const sr = selRecs(); B.drag = { y, p0, orig: sr.concat(ridersFor(sr)).map((r) => ({ r, pos: r.root.position.clone() })), moved: false }; }
+    return;
   }
+  roomPointerDown(e);
 }
 function onMove(e) {
+  if (roomPointerMove(e)) return;
   if (!B.drag) return;
   const p = planePoint(e, B.drag.y); if (!p) return;
   let dx = p.x - B.drag.p0.x, dz = p.z - B.drag.p0.z;
@@ -195,6 +225,7 @@ function onMove(e) {
 }
 function onUp(e) {
   if (app.mode !== 'build') return;
+  if (roomPointerUp(e)) { if (B.controls) B.controls.enabled = true; return; }
   if (B.controls) B.controls.enabled = true;
   const d = B.down; B.down = null;
   if (B.drag) {
@@ -252,6 +283,7 @@ function deleteSelection() {
 
 /** Build-mode keys, read through the input-action layer. Esc (deselect) is fixed. */
 export function buildKey(e) {
+  if (roomKey(e)) return true;
   if (e.key === 'Escape') { selectIds([]); return true; }
   for (const a of pressActions(e, 'build')) {
     switch (a.id) {
@@ -455,34 +487,26 @@ function renderLightPanel(p, rec) {
 }
 
 function renderRoomPanel(p) {
-  const room = app.doc.rooms.find((r) => r.id === app.currentRoomId) || app.doc.rooms[0];
+  const room = app.doc.rooms.find((r) => r.id === (selectedRoomId() || app.currentRoomId)) || app.doc.rooms[0];
   if (!room) return;
   p.appendChild(el('h3', { textContent: 'Room: ' + room.name }));
-  p.appendChild(el('p', { className: 'small', textContent: 'Nothing selected. Click an object, or edit this room.' }));
-  const name = el('input', { value: room.name }); name.onchange = () => { room.name = name.value.trim() || room.name; markDirty('room'); app.ui.refreshRoomName(); renderPanel(); };
-  row(p, 'Name', name);
+  p.appendChild(el('p', { className: 'small', textContent: 'Nothing selected. Click a floor to select a room, or an object to edit it.' }));
   const amb = el('input', { type: 'range', min: 0, max: 1.5, step: 0.05, value: room.ambient.level }); amb.oninput = () => { room.ambient.level = +amb.value; }; amb.onchange = () => markDirty('room');
   row(p, 'Ambient', amb);
   const ac = el('input', { type: 'color', value: room.ambient.color }); ac.oninput = () => { room.ambient.color = ac.value; }; ac.onchange = () => markDirty('room');
   row(p, 'Ambient color', ac);
-  const fc = el('input', { type: 'color', value: room.layout.floorColor }); fc.onchange = () => { room.layout.floorColor = fc.value; rebuildRoomMesh(room); };
-  row(p, 'Floor color', fc);
-  const wc = el('input', { type: 'color', value: room.layout.wallColor }); wc.onchange = () => { room.layout.wallColor = wc.value; rebuildRoomMesh(room); };
-  row(p, 'Wall color', wc);
   const ps = el('select'); for (const t of ['day', 'evening', 'night']) ps.appendChild(el('option', { value: t, textContent: t, selected: app.doc.settings.lighting.preset === t }));
   ps.onchange = () => { app.doc.settings.lighting.preset = ps.value; markDirty('settings'); };
   row(p, 'Time of day', ps);
+  renderRoomBuilder(p, room);
   const rr = el('div', { className: 'row' });
-  for (const r of app.doc.rooms) rr.appendChild(btn('Go to ' + r.name, () => { B.controls.target.set(r.layout.x, 0, r.layout.z); app.camera.position.set(r.layout.x, 11, r.layout.z + 7.5); app.currentRoomId = r.id; player.pos.set(r.layout.x, 0, r.layout.z + 1); updateRoom(); renderPanel(); }));
+  for (const r of app.doc.rooms) rr.appendChild(btn('Go to ' + r.name, () => { roomBuildApi.goTo(r.id); }));
   p.appendChild(rr);
 }
 
 function rebuildRoomMesh(room) {
-  const old = app.roomRuntime.get(room.id);
-  if (old) app.scene.remove(old.group);
-  const rr = buildRoom(room); app.scene.add(rr.group); app.roomRuntime.set(room.id, rr);
-  rr.ceilings.forEach((c) => (c.visible = app.mode !== 'build'));
-  rebuildColliders(); markDirty('room');
+  rebuildRoom(room);
+  markDirty('room');
 }
 
 export const buildApi = {
@@ -513,4 +537,5 @@ export const buildApi = {
     return { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
   },
   syncSnapUi,
+  rooms: roomBuildApi,
 };

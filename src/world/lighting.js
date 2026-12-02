@@ -10,7 +10,7 @@ export const PRESETS = {
   evening: { factor: 0.55, tint: '#ffd2a6', sky: '#f1c6a0', ground: '#6b5848', dir: 0.35, clear: '#3c3440' },
   night: { factor: 0.14, tint: '#7c8fd0', sky: '#33406a', ground: '#1d1c24', dir: 0.05, clear: '#0b0d16' },
 };
-export const POOL_SIZE = { low: 0, medium: 4, high: 8, auto: 4 };
+export const POOL_SIZE = { low: 0, medium: 4, high: 8, ultra: 8, auto: 4 };
 
 const L = { hemi: null, amb: null, dir: null, pool: [], curAmb: 0.6, curColor: new THREE.Color('#ffffff'), frame: 0, assigned: [], settled: false };
 
@@ -58,10 +58,11 @@ export function lightingNeedsUpdate() {
 
 export function applyShadows() {
   const s = app.doc?.settings;
-  const qualityOk = s?.quality === 'high' || s?.quality === 'auto';
+  const q = s?.quality;
+  const qualityOk = q === 'high' || q === 'ultra' || q === 'auto';
   const on = !!s?.lighting?.shadows && qualityOk && L.pool.length > 0;
   app.renderer.shadowMap.enabled = on;
-  const res = 512;
+  const res = (q === 'ultra' || s?.performance?.qualityPreset === 'ultra') ? 1024 : 512;
   L.pool.forEach((p, i) => {
     p.userData.shadowCaster = on && i === 0;
     p.castShadow = p.userData.shadowCaster;
@@ -90,7 +91,9 @@ export function updateLighting(dt, time) {
   const preset = PRESETS[s.lighting?.preset] || PRESETS.evening;
   const room = app.doc.rooms.find((r) => r.id === app.currentRoomId);
   const amb = (room?.ambient?.level ?? 0.6) * preset.factor;
-  const col = new THREE.Color(room?.ambient?.color || '#ffffff').multiply(new THREE.Color(preset.tint));
+  if (!L.tmpCol) L.tmpCol = new THREE.Color();
+  if (!L.tmpTint) L.tmpTint = new THREE.Color();
+  const col = L.tmpCol.set(room?.ambient?.color || '#ffffff').multiply(L.tmpTint.set(preset.tint));
   const k = 1 - Math.exp(-dt * 3);
   const prevAmb = L.curAmb;
   L.curAmb += (amb - L.curAmb) * k;
@@ -164,4 +167,12 @@ export function anyFlickerVisible() {
     if (r.lamp && r.root.visible && r.obj.data.light.on && r.obj.data.light.flicker) return true;
   }
   return false;
+}
+
+/** Soft flicker only needs ~25 Hz redraws; a 100 Hz display does not need a new frame every vsync. */
+export function flickerWantsRender(now = performance.now(), interval = 40) {
+  if (!anyFlickerVisible()) return false;
+  if (now - (L.lastFlickerRender || 0) < interval) return false;
+  L.lastFlickerRender = now;
+  return true;
 }

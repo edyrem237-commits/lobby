@@ -337,6 +337,42 @@
             "wallColor": {
               "$ref": "#/$defs/color"
             },
+            "ceilingColor": {
+              "$ref": "#/$defs/color"
+            },
+            "windows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "wall",
+                  "offset",
+                  "width"
+                ],
+                "properties": {
+                  "wall": {
+                    "enum": [
+                      "north",
+                      "south",
+                      "east",
+                      "west"
+                    ]
+                  },
+                  "offset": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number"
+                  },
+                  "height": {
+                    "type": "number"
+                  },
+                  "sill": {
+                    "type": "number"
+                  }
+                }
+              }
+            },
             "doors": {
               "type": "array",
               "items": {
