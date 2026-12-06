@@ -137,7 +137,7 @@ export function updateDistanceLod(camera, { build = false } = {}) {
   if (build) {
     for (const rec of app.objects.values()) {
       if (rec.obj.type === 'paper') setPaperLod(rec, 'lo');
-      if (rec.obj.type === 'flashcards' && rec.mesh) rec.mesh.visible = true;
+      if ((rec.obj.type === 'flashcards' || rec.obj.type === 'notebook') && rec.mesh) rec.mesh.visible = true;
       if (rec.lamp) for (const s of rec.lamp.sprites) s.visible = !!rec.obj.data.light.on;
     }
     return;
@@ -163,7 +163,7 @@ export function updateDistanceLod(camera, { build = false } = {}) {
         else setPaperLod(rec, 'lo');
       }
     }
-    if (rec.obj.type === 'flashcards' && rec.mesh) rec.mesh.visible = d < 7;
+    if ((rec.obj.type === 'flashcards' || rec.obj.type === 'notebook') && rec.mesh) rec.mesh.visible = d < 7;
     if (rec.lamp) {
       const on = !!rec.obj.data.light.on;
       for (const s of rec.lamp.sprites) s.visible = on && d < 14;

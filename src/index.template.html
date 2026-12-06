@@ -19,6 +19,7 @@
       <button id="btnNewImage" title="Import image (I)">＋ Image</button>
       <button id="btnNewBoard" title="New freestanding whiteboard">＋ Board</button>
       <button id="btnNewDeck" title="New flashcard deck">＋ Cards</button>
+      <button id="btnNewNotebook" title="New notebook (placed in front of you)">＋ Notebook</button>
       <button id="btnBuild" title="Build mode (B)">🛠 Build <kbd>B</kbd></button>
     </div>
     <div class="tb-right">
@@ -229,6 +230,58 @@
         <button id="fcNext" class="fcNav" type="button" aria-label="Next card">›</button>
       </div>
       <div class="fcFoot"><span id="fcMeta" class="small"></span><span class="spacer"></span><span class="small">Click the card (not the text) or press Space / F to flip · ← → change cards · Esc closes</span></div>
+    </div>
+  </div>
+
+  <div id="notebook" class="overlay hidden" tabindex="-1">
+    <div class="nbWrap">
+      <div class="nbHead">
+        <input id="nbTitle" placeholder="Cover title" maxlength="80" title="Cover title (shown on the 3D notebook)">
+        <span id="nbCovers" class="nbCovers" title="Cover color"></span>
+        <label class="small">Paper <select id="nbRuling"><option value="ruled">Ruled</option><option value="grid">Grid</option><option value="plain">Plain</option></select></label>
+        <span id="nbCounter">Pages 1–2 of 8</span>
+        <button id="nbAdd" title="Insert a blank page after the highlighted page">+ Page</button>
+        <button id="nbDelete" class="danger" title="Delete the highlighted page">Delete page</button>
+        <button id="nbDone" class="primary">Done <kbd>Esc</kbd></button>
+      </div>
+      <div class="nbTools" id="nbTools">
+        <button type="button" data-tool="text" title="Text box (T). Click or drag to place, then type. Click a box to edit, drag it to move.">T Text</button>
+        <button type="button" data-tool="pen" title="Pen (P)">✎ Pen</button>
+        <button type="button" data-tool="line" title="Straight line (L). Hold Shift to snap the angle.">／ Line</button>
+        <button type="button" data-tool="eraser" title="Eraser (E). Removes strokes, lines and text boxes it touches.">⌫ Eraser</button>
+        <span class="sep"></span>
+        <button type="button" id="nbColorBtn" class="nbColor" data-open-color title="Color wheel"></button>
+        <input type="color" id="nbColor" value="#111827" title="Quick color">
+        <label class="small">Pen <input type="range" id="nbWidth" min="2" max="24" value="5"></label>
+        <label class="small">Text <input type="range" id="nbFontSize" min="16" max="80" step="1" value="32"> <span id="nbFontVal">32</span></label>
+        <label class="small">Font <select id="nbFont" class="fontPicker" title="Font family"></select></label>
+        <span class="sep"></span>
+        <button type="button" id="nbUndo" title="Undo on the highlighted page (Ctrl+Z)">↶</button>
+        <button type="button" id="nbRedo" title="Redo (Ctrl+Y or Ctrl+Shift+Z)">↷</button>
+        <div id="nbColorHistory" class="cwHistory" data-color-history></div>
+      </div>
+      <div class="nbStage">
+        <button id="nbPrev" class="fcNav" type="button" aria-label="Previous pages" title="Previous pages (←)">‹</button>
+        <div id="nbBook" class="nbBook" data-ruling="ruled">
+          <div class="nbPage nbLeft" id="nbPageL" data-side="L">
+            <canvas id="nbArtL" class="nbArt"></canvas>
+            <span class="nbNum" id="nbNumL"></span>
+            <div class="nbCorner nbCornerL" id="nbCornerL" title="Click or drag to turn back a page"></div>
+          </div>
+          <div class="nbPage nbRight" id="nbPageR" data-side="R">
+            <canvas id="nbArtR" class="nbArt"></canvas>
+            <span class="nbNum" id="nbNumR"></span>
+            <div class="nbCorner nbCornerR" id="nbCornerR" title="Click or drag to turn the page"></div>
+          </div>
+          <div id="nbLeaf" class="nbLeaf hidden">
+            <div class="nbFace nbFaceFront"><canvas class="nbArt" id="nbLeafFront"></canvas></div>
+            <div class="nbFace nbFaceBack"><canvas class="nbArt" id="nbLeafBack"></canvas></div>
+          </div>
+          <textarea id="nbTextEdit" class="hidden" spellcheck="false"></textarea>
+        </div>
+        <button id="nbNext" class="fcNav" type="button" aria-label="Next pages" title="Next pages (→)">›</button>
+      </div>
+      <div class="nbFoot"><span id="nbMeta" class="small"></span><span class="spacer"></span><span class="small">← → or PageUp / PageDown or click / drag a page corner to turn pages · T P L E pick a tool · Esc closes</span></div>
     </div>
   </div>
 

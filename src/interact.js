@@ -3,12 +3,12 @@ import * as THREE from 'three';
 import { app, markDirty, canEdit } from './state.js';
 import { player, forwardVec, collides } from './player.js';
 import { binds, bindingLabel } from './input/input.js';
-import { storeTransform, refreshLamp, refreshPaper, refreshDeckTitle } from './world/objects.js';
+import { storeTransform, refreshLamp, refreshPaper, refreshDeckTitle, refreshNotebookCover } from './world/objects.js';
 import { roomWalls, roomSurfaces, rebuildColliders, rebuildLinks, removeObject, addObject, updateRoomId, makeOutline, removeOutline } from './world/world.js';
 import { snapshotRecords, pushDelete, worldUndo } from './ui/worldHistory.js';
 import { $, show, toast, promptText } from './ui/dom.js';
 import { fmtDate, uid, nowISO, deepClone, escapeHTML } from './util.js';
-import { emptyBody, defaultFlashcardsData } from './save/schema.js';
+import { emptyBody, defaultFlashcardsData, defaultNotebookData } from './save/schema.js';
 
 const ray = new THREE.Raycaster();
 const center = new THREE.Vector2(0, 0);
@@ -17,7 +17,7 @@ let pressed = null;
 let selected = null, selOutline = null;
 const HOLD_MS = 180;
 
-export const TYPE_LABEL = { paper: 'Paper', image: 'Image', whiteboard: 'Whiteboard', pinboard: 'Pinboard', furniture: 'Furniture', flashcards: 'Flashcards' };
+export const TYPE_LABEL = { paper: 'Paper', image: 'Image', whiteboard: 'Whiteboard', pinboard: 'Pinboard', furniture: 'Furniture', flashcards: 'Flashcards', notebook: 'Notebook' };
 export function typeLabel(o) {
   if (o.type === 'furniture') return ({ desk: 'Desk', table: 'Table', chair: 'Chair', shelf: 'Shelf', bed: 'Bed', cabinet: 'Cabinet', floorLamp: 'Floor lamp', deskLamp: 'Desk lamp', ceilingLight: 'Ceiling light', wallSconce: 'Wall sconce', stringLights: 'String lights', lantern: 'Lantern', block: 'Block', jumpPad: 'Jump pad', typewriter: 'Typewriter' })[o.data.kind] || 'Furniture';
   if (o.type === 'whiteboard') return o.data.mount === 'stand' ? 'Whiteboard (stand)' : 'Whiteboard (wall)';
@@ -65,12 +65,13 @@ export function updateHover() {
       const n = o.data.cards?.length ?? 0;
       hint = `${n} card${n === 1 ? '' : 's'} · ${K('interact')} open · ${carry} · ${menu}`;
     }
+    else if (o.type === 'notebook') hint = `${K('interact')} open · ${carry} · ${menu}`;
     else if (rec.lamp) hint = `${o.data.light.on ? 'On' : 'Off'} · ${K('carry').toLowerCase()} to toggle · ${K('build')} to edit`;
     else if (o.type === 'furniture' && o.data.kind === 'typewriter') hint = `${K('interact')} type · hold ${K('carry').toLowerCase()} carry · ${menu}`;
     else if (o.type === 'furniture') hint = `${K('build')} build mode to edit`;
     else if (rec.unknown) hint = 'Object type from a newer version (kept as-is)';
     const cap = o.type === 'image' && o.data.caption ? `<div class="hint">${escapeHTML(o.data.caption)}</div>` : '';
-    const extra = o.type === 'flashcards' ? ` · ${o.data.cards?.length ?? 0} card${(o.data.cards?.length ?? 0) === 1 ? '' : 's'}` : '';
+    const extra = o.type === 'flashcards' ? ` · ${o.data.cards?.length ?? 0} card${(o.data.cards?.length ?? 0) === 1 ? '' : 's'}` : o.type === 'notebook' ? ` · ${o.data.pages?.length ?? 0} page${(o.data.pages?.length ?? 0) === 1 ? '' : 's'}` : '';
     $('tooltip').innerHTML = `<b>${escapeHTML(o.title)}</b> <span class="small">· ${escapeHTML(typeLabel(o))}${extra}</span><div>Edited ${escapeHTML(fmtDate(o.editedAt))}</div>${cap}<div class="hint">${hint}</div>`;
   }
   show('tooltip', true);
@@ -318,6 +319,13 @@ export function newDeck(title) {
   return spawnInFront({ id: uid('dek'), type: 'flashcards', title: title || `Flashcards ${n}`, roomId: app.currentRoomId, createdAt: now, editedAt: now, transform: { position: [0, 0, 0], rotation: [0, 0, 0] }, data: defaultFlashcardsData() });
 }
 
+export function newNotebook(title) {
+  if (!canEdit(toast)) return null;
+  const now = nowISO();
+  const n = app.doc.objects.filter((o) => o.type === 'notebook').length + 1;
+  return spawnInFront({ id: uid('nbk'), type: 'notebook', title: title || `Notebook ${n}`, roomId: app.currentRoomId, createdAt: now, editedAt: now, transform: { position: [0, 0, 0], rotation: [0, 0, 0] }, data: defaultNotebookData() });
+}
+
 export function newImageCard(asset, pose = null) {
   if (!canEdit(toast)) return null;
   const now = nowISO();
@@ -370,7 +378,7 @@ function nextCopyTitle(t) {
 export async function rename(rec) {
   if (!canEdit(toast)) return;
   const v = await promptText('Rename', rec.obj.title);
-  if (v) { rec.obj.title = v; rec.obj.editedAt = nowISO(); if (rec.obj.type === 'paper') refreshPaper(rec); if (rec.obj.type === 'flashcards') refreshDeckTitle(rec); markDirty('rename'); app._tipFor = null; }
+  if (v) { rec.obj.title = v; rec.obj.editedAt = nowISO(); if (rec.obj.type === 'paper') refreshPaper(rec); if (rec.obj.type === 'flashcards') refreshDeckTitle(rec); if (rec.obj.type === 'notebook') refreshNotebookCover(rec); markDirty('rename'); app._tipFor = null; }
 }
 
 // ---------- strings between objects ----------
@@ -394,7 +402,7 @@ export function openContextMenu(rec, x, y) {
   const hd = document.createElement('div'); hd.className = 'hd'; hd.textContent = `${rec.obj.title} · ${typeLabel(rec.obj)}`; m.appendChild(hd);
   const item = (label, fn, cls) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = () => { closeContextMenu(true); fn(); }; m.appendChild(b); };
   const o = rec.obj;
-  if (['paper', 'whiteboard', 'image', 'flashcards'].includes(o.type) || (o.type === 'furniture' && o.data.kind === 'typewriter')) item(o.type === 'furniture' ? 'Type (E)' : 'Open (E)', () => app.ui.openObject(rec));
+  if (['paper', 'whiteboard', 'image', 'flashcards', 'notebook'].includes(o.type) || (o.type === 'furniture' && o.data.kind === 'typewriter')) item(o.type === 'furniture' ? 'Type (E)' : 'Open (E)', () => app.ui.openObject(rec));
   if (rec.lamp) item(o.data.light.on ? 'Turn off' : 'Turn on', () => toggleLamp(rec));
   item('Rename…', () => rename(rec));
   if (o.type !== 'furniture' && !(o.type === 'whiteboard' && o.data.mount === 'wall') && o.type !== 'pinboard') item('Duplicate', () => duplicate(o.id));

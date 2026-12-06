@@ -207,3 +207,8 @@ No schema version bump. Room `layout` may include `ceilingColor` (hex, default `
 ## Notes for app 0.8.1 (no format change)
 
 No new fields. A door or window that faces another room is a **mate pair**: the two openings sit on opposite walls, line up in world space (centre and width within 0.15 m), and lie inside the segment the two rooms share. New pairs get the same `id` on both sides, but saves from before that (the default Lobby / Studio / Archive doors, or any opening with independent ids) pair by geometry, so nothing is rewritten on load. A wall may border several rooms, each over its own segment; every opening is mated with the room behind it, at that room's own `offset` (measured from that room's wall center).
+
+
+## Additions in app 0.8.2 (still schema version 2, additive only)
+
+No schema version bump. New object type `notebook`. `title` is the cover title. `data` is `{ "color": "#rrggbb" (cover), "size": [w, h] (closed cover in meters, default [0.15, 0.21]), "ruling": "ruled" | "grid" | "plain", "pages": [ { "id", "layers": [...] } ] }`. A page's `layers` use the same objects as whiteboard layers (`stroke`, `line`, `text` with `x y w h text color fontSize font`) in a canonical **600 × 800** page canvas. `normalizeDoc` fills missing fields and guarantees at least one page. Which pages are showing is UI state and is not saved. An older app (0.8.1 and before) shows an unknown-type placeholder cube for a notebook and keeps its data untouched through load / save.

@@ -40,7 +40,7 @@ function inTextField(target) {
 }
 
 function editorBlocksWorldPlace() {
-  return app.mode === 'paper' || app.mode === 'flashcards' || app.mode === 'typewriter' || app.mode === 'image';
+  return app.mode === 'paper' || app.mode === 'flashcards' || app.mode === 'notebook' || app.mode === 'typewriter' || app.mode === 'image';
 }
 
 function ensureGhost() {

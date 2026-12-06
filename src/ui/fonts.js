@@ -182,6 +182,9 @@ function fontIdsUsedInDoc(doc) {
         }
       }
     }
+    if (o.type === 'notebook') {
+      for (const pg of o.data?.pages || []) for (const L of pg.layers || []) if (L.type === 'text') consider(L.font);
+    }
     for (const L of layers) if (L.type === 'text') consider(L.font);
     consider(o.data?.font);
     walkNodes(o.data?.body, (n) => {
