@@ -132,7 +132,7 @@ export function snapPosition(rec, x, y, z, { grid, surface, excludeIds, bypass }
     }
     for (const other of app.objects.values()) {
       if (exclude.has(other.obj.id)) continue;
-      if (other.obj.type === 'paper' || other.obj.type === 'image' || other.obj.type === 'flashcards') continue;
+      if (other.obj.type === 'paper' || other.obj.type === 'image' || other.obj.type === 'flashcards' || other.obj.type === 'notebook') continue;
       const ob = worldAABB(other);
       consider('x', ob.min.x - box.min.x, 'edge', { other, axis: 'x', how: 'min-min' });
       consider('x', ob.max.x - box.max.x, 'edge', { other, axis: 'x', how: 'max-max' });

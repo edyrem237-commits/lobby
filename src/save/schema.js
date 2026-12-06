@@ -5,10 +5,10 @@
 import { defaultKeybinds } from '../input/actions.js';
 
 export const SCHEMA_VERSION = 2;
-export const APP_VERSION = '0.8.1';
+export const APP_VERSION = '0.8.2';
 export const SIZE_WARN_BYTES = 25 * 1024 * 1024;
 
-export const OBJECT_TYPES = ['paper', 'image', 'whiteboard', 'pinboard', 'furniture', 'flashcards'];
+export const OBJECT_TYPES = ['paper', 'image', 'whiteboard', 'pinboard', 'furniture', 'flashcards', 'notebook'];
 export const FURNITURE_KINDS = ['desk', 'table', 'chair', 'shelf', 'bed', 'cabinet', 'typewriter'];
 export const PRACTICE_KINDS = ['block', 'jumpPad'];
 export const LAMP_KINDS = ['floorLamp', 'deskLamp', 'ceilingLight', 'wallSconce', 'stringLights', 'lantern'];
@@ -80,6 +80,18 @@ export function defaultFlashcardsData() {
   return { size: [...FLASHCARD_SIZE], color: '#f7f1e6', cards: [emptyCard()] };
 }
 
+// Notebook (app 0.8.2, additive). One page = { id, layers: [stroke | line | text, ...] } in a canonical
+// NOTEBOOK_PAGE canvas (same layer objects the whiteboard, paper doodles and flashcard sides use).
+export const NOTEBOOK_SIZE = [0.15, 0.21];       // closed cover, meters (w, h); aspect matches the page
+export const NOTEBOOK_PAGE = { w: 600, h: 800 }; // canonical page canvas units
+export const NOTEBOOK_COLORS = ['#2f5d8a', '#8a2f3f', '#2f7a58', '#3b3b46', '#b9772e', '#6b3f8a', '#1f8a8a', '#c8a165'];
+export const NOTEBOOK_RULINGS = ['ruled', 'grid', 'plain'];
+export const NOTEBOOK_START_PAGES = 8;
+export function emptyPage() { return { id: 'pg_' + Math.random().toString(36).slice(2, 10), layers: [] }; }
+export function defaultNotebookData() {
+  return { size: [...NOTEBOOK_SIZE], color: NOTEBOOK_COLORS[0], ruling: 'ruled', pages: Array.from({ length: NOTEBOOK_START_PAGES }, emptyPage) };
+}
+
 const TYPE_DEFAULTS = {
   paper: () => ({ body: emptyBody(), bodyFormat: 'tiptap-json/1', color: '#fffdf6', size: [0.32, 0.42] }),
   image: () => ({ assetId: null, caption: '', size: [0.42, 0.3] }),
@@ -87,6 +99,7 @@ const TYPE_DEFAULTS = {
   pinboard: () => ({ size: [1.6, 1.0], color: '#c49a6c' }),
   furniture: () => ({ kind: 'desk' }),
   flashcards: () => defaultFlashcardsData(),
+  notebook: () => ({ size: [...NOTEBOOK_SIZE], color: NOTEBOOK_COLORS[0], ruling: 'ruled', pages: [] }),
 };
 
 export function normalizeObject(o) {
@@ -115,6 +128,18 @@ export function normalizeObject(o) {
       return card;
     });
     if (!Array.isArray(o.data.size) || o.data.size.length < 2) o.data.size = [...FLASHCARD_SIZE];
+  }
+  if (o.type === 'notebook') {
+    if (!Array.isArray(o.data.size) || o.data.size.length < 2) o.data.size = [...NOTEBOOK_SIZE];
+    if (!NOTEBOOK_RULINGS.includes(o.data.ruling)) o.data.ruling = 'ruled';
+    if (!Array.isArray(o.data.pages)) o.data.pages = [];
+    o.data.pages = o.data.pages.map((p) => {
+      const page = (p && typeof p === 'object') ? p : {};
+      if (!page.id) page.id = 'pg_' + Math.random().toString(36).slice(2, 10);
+      if (!Array.isArray(page.layers)) page.layers = [];
+      return page;
+    });
+    if (!o.data.pages.length) o.data.pages.push(emptyPage()); // a notebook always has at least one page
   }
   return o;
 }

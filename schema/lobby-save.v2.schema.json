@@ -451,7 +451,7 @@
         },
         "type": {
           "type": "string",
-          "description": "paper | image | whiteboard | pinboard | furniture | flashcards. Unknown types are kept and shown as placeholders."
+          "description": "paper | image | whiteboard | pinboard | furniture | flashcards | notebook. Unknown types are kept and shown as placeholders."
         },
         "roomId": {
           "type": [
@@ -552,6 +552,22 @@
             "properties": {
               "data": {
                 "$ref": "#/$defs/flashcardsData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "notebook"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/notebookData"
               }
             }
           }
@@ -1050,6 +1066,55 @@
           "items": {
             "$ref": "#/$defs/flashcard"
           }
+        }
+      }
+    },
+    "notebookData": {
+      "type": "object",
+      "required": [
+        "pages"
+      ],
+      "description": "Notebook (app 0.8.2, additive). The cover title is the object's title.",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "ruling": {
+          "type": "string",
+          "description": "ruled | grid | plain"
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/notebookPage"
+          }
+        }
+      }
+    },
+    "notebookPage": {
+      "type": "object",
+      "required": [
+        "id",
+        "layers"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Stroke / line / text layers in a 600 x 800 page canvas."
         }
       }
     },

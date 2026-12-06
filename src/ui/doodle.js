@@ -13,6 +13,10 @@ function distSeg(p, x1, y1, x2, y2) {
   return Math.hypot(x1 + t * vx - p.x, y1 + t * vy - p.y);
 }
 
+function hitsTextBox(l, p) {
+  return p.x >= l.x && p.x <= l.x + l.w && p.y >= l.y && p.y <= l.y + l.h;
+}
+
 function hitsLayer(l, p, radius) {
   if (l.type === 'line') return distSeg(p, l.x1, l.y1, l.x2, l.y2) <= (l.width || 4) / 2 + radius;
   if (l.type === 'stroke' && l.points) {
@@ -32,6 +36,7 @@ function hitsLayer(l, p, radius) {
  * @param {() => object[]} opts.getLayers  mutates the live array
  * @param {(reason?: string) => void} opts.onChange
  * @param {() => boolean} [opts.canEdit]
+ * @param {boolean} [opts.eraseText]  eraser also removes whole text boxes it touches (notebook pages)
  */
 export function createDoodle(opts) {
   const S = { tool: 'pen', color: '#b91c1c', width: 6, drawing: null, undo: [], redo: [], enabled: false, snapshot: null };
@@ -101,7 +106,7 @@ export function createDoodle(opts) {
 
   function eraseAt(p) {
     const L = layers();
-    const next = L.filter((l) => !hitsLayer(l, p, Math.max(8, S.width)));
+    const next = L.filter((l) => !hitsLayer(l, p, Math.max(8, S.width)) && !(opts.eraseText && l.type === 'text' && hitsTextBox(l, p)));
     if (next.length === L.length) return false;
     L.length = 0; L.push(...next);
     return true;
@@ -259,5 +264,9 @@ export function createDoodle(opts) {
     setWidth: (w) => { S.width = w; }, width: () => S.width,
     undo, redo, addStroke, addLine, layers: () => layers().map((l) => ({ ...l, points: l.points ? l.points.slice() : undefined })),
     closePicker: closeColorPicker,
+    // Notebook pages record their own text-box edits in this same undo stack (added in app 0.8.2).
+    recordUndo(json) { S.undo.push(json); if (S.undo.length > 80) S.undo.shift(); S.redo = []; },
+    resetHistory() { S.undo = []; S.redo = []; S.drawing = null; },
+    isDrawing: () => !!S.drawing,
   };
 }

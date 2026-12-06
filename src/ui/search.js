@@ -55,9 +55,10 @@ export function findObjects(q) {
       if (o.type === 'paper') text = docToText(o.data.body);
       else if (o.type === 'image') { const a = app.doc.assets.find((x) => x.id === o.data.assetId); text = `${o.data.caption || ''} ${a?.name || ''}`; }
       else if (o.type === 'flashcards') text = (o.data.cards || []).map((c) => `${c.front || ''} ${c.back || ''}`).join('\n');
+      else if (o.type === 'notebook') text = (o.data.pages || []).map((pg) => (pg.layers || []).filter((l) => l.type === 'text').map((l) => l.text || '').join(' ')).join('\n');
       else if (o.type === 'furniture') text = typeLabel(o);
       const i = text.toLowerCase().indexOf(q);
-      if (i >= 0) { score = o.type === 'furniture' ? 30 : 40; why = o.type === 'paper' ? 'text' : o.type === 'image' ? 'caption' : o.type === 'flashcards' ? 'card' : 'kind'; snip = text.slice(Math.max(0, i - 24), i + q.length + 30).replace(/\s+/g, ' '); }
+      if (i >= 0) { score = o.type === 'furniture' ? 30 : 40; why = o.type === 'paper' ? 'text' : o.type === 'image' ? 'caption' : o.type === 'flashcards' ? 'card' : o.type === 'notebook' ? 'page' : 'kind'; snip = text.slice(Math.max(0, i - 24), i + q.length + 30).replace(/\s+/g, ' '); }
     }
     if (score) out.push({ rec, score, why, snip });
   }

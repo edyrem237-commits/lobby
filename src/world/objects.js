@@ -7,7 +7,7 @@ import { renderBoard, paintLayers } from './boardRender.js';
 import { bakeWhenFontsReady, fontsUsedInPaper, fontsUsedInLayers } from '../ui/fonts.js';
 import { lambert, glowTexture, sharedGeo } from './materials.js';
 import { assetImage } from '../ui/assets.js';
-import { isLampKind } from '../save/schema.js';
+import { isLampKind, NOTEBOOK_SIZE } from '../save/schema.js';
 
 export const PAPER_LO = [256, 336];
 export const PAPER_HI = [640, 840];
@@ -110,6 +110,47 @@ export function refreshDeckTitle(rec) {
   if (rec.obj.type !== 'flashcards' || !rec.tex) return;
   drawDeckTitle(rec.tex.image, rec.obj);
   rec.tex.needsUpdate = true;
+}
+
+// ---- notebook cover (app 0.8.2) ----
+// The only 3D texture a notebook ever has is this small cover. Page content lives in the DOM overlay
+// (src/ui/notebook.js) and is drawn only while the notebook is open.
+const COVER_PX = [256, 358];
+function drawNotebookCover(canvas, obj) {
+  const g = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  const color = obj.data?.color || '#2f5d8a';
+  g.fillStyle = color; g.fillRect(0, 0, w, h);
+  // soft leather-ish vignette so the flat color reads as a cover
+  const vg = g.createLinearGradient(0, 0, w, 0);
+  vg.addColorStop(0, 'rgba(0,0,0,0.28)'); vg.addColorStop(0.09, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(255,255,255,0.07)');
+  g.fillStyle = vg; g.fillRect(0, 0, w, h);
+  // spine seam
+  g.fillStyle = 'rgba(0,0,0,0.30)'; g.fillRect(22, 0, 3, h);
+  g.fillStyle = 'rgba(255,255,255,0.10)'; g.fillRect(25, 0, 1, h);
+  // title label
+  const lx = 52, lw = w - 52 - 26, ly = 70, lh = 150;
+  g.fillStyle = '#f6f0e2'; g.fillRect(lx, ly, lw, lh);
+  g.strokeStyle = 'rgba(60,40,20,0.35)'; g.lineWidth = 2; g.strokeRect(lx + 5, ly + 5, lw - 10, lh - 10);
+  g.fillStyle = '#8a5a3a'; g.textAlign = 'center';
+  g.font = '600 12px system-ui, sans-serif';
+  g.fillText('NOTEBOOK', lx + lw / 2, ly + 26);
+  g.fillStyle = '#2a241c';
+  g.font = '700 24px "Palatino Linotype", Palatino, "Times New Roman", serif';
+  const title = String(obj.title || 'Notebook').trim() || 'Notebook';
+  const lines = wrapTitle(g, title, lw - 28, 3);
+  let y = ly + 62;
+  for (const line of lines) { g.fillText(line, lx + lw / 2, y); y += 28; }
+  // page count, small, bottom of the label
+  const n = obj.data?.pages?.length ?? 0;
+  g.fillStyle = 'rgba(42,36,28,0.55)'; g.font = '11px system-ui, sans-serif';
+  g.fillText(`${n} page${n === 1 ? '' : 's'}`, lx + lw / 2, ly + lh - 14);
+}
+export function refreshNotebookCover(rec) {
+  if (rec.obj.type !== 'notebook' || !rec.tex) return;
+  drawNotebookCover(rec.tex.image, rec.obj);
+  rec.tex.needsUpdate = true;
+  requestRender();
 }
 
 export function createRecord(obj) {
@@ -245,6 +286,33 @@ function build(rec) {
       rec.mesh = face;
       rec.movable = true;
       rec.local.set(new THREE.Vector3(-w / 2 - 0.01, -h / 2 - 0.01, 0), new THREE.Vector3(w / 2 + 0.01, h / 2 + 0.01, stack + 0.008));
+      break;
+    }
+    case 'notebook': {
+      // Lies flat like the flashcard deck: local x/y is the cover plane, +z is up out of the front cover.
+      const [w, h] = d.size || NOTEBOOK_SIZE;
+      const color = d.color || '#2f5d8a';
+      const cover = 0.0028, block = 0.014, T = cover * 2 + block;
+      const box = (bw, bh, bd) => sharedGeo(`box:${bw}:${bh}:${bd}`, () => new THREE.BoxGeometry(bw, bh, bd));
+      const back = new THREE.Mesh(box(w, h, cover), lambert(shade(color, -0.08)));
+      back.position.z = cover / 2;
+      const pages = new THREE.Mesh(box(w - 0.006, h - 0.008, block), lambert('#f4efe2'));
+      pages.position.set(0.002, 0, cover + block / 2);
+      const front = new THREE.Mesh(box(w, h, cover), lambert(color));
+      front.position.z = cover + block + cover / 2;
+      const spine = new THREE.Mesh(box(0.006, h, T), lambert(shade(color, -0.12)));
+      spine.position.set(-w / 2 + 0.003, 0, T / 2);
+      const band = new THREE.Mesh(box(0.008, h + 0.002, cover * 0.6), lambert('#1d1d22'));
+      band.position.set(w / 2 - 0.02, 0, T + cover * 0.3);
+      for (const m of [back, pages, front, spine, band]) root.add(tag(rec, m));
+      rec.tex = canvasTex(...COVER_PX);
+      drawNotebookCover(rec.tex.image, obj);
+      rec.tex.needsUpdate = true;
+      const face = new THREE.Mesh(sharedGeo(`plane:${w}x${h}`, () => new THREE.PlaneGeometry(w, h)), new THREE.MeshLambertMaterial({ map: rec.tex }));
+      face.position.z = T + 0.0004;
+      root.add(tag(rec, face));
+      rec.mesh = face; rec.movable = true;
+      rec.local.set(new THREE.Vector3(-w / 2, -h / 2, 0), new THREE.Vector3(w / 2, h / 2, T + 0.004));
       break;
     }
     case 'furniture': {

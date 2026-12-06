@@ -5,7 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { app, markDirty, canEdit, requestRender } from '../state.js';
 import { $, show, toast } from './dom.js';
 import { player, syncCamera } from '../player.js';
-import { storeTransform, rebuildRecord, refreshLamp, refreshPaper, refreshDeckTitle } from '../world/objects.js';
+import { storeTransform, rebuildRecord, refreshLamp, refreshPaper, refreshDeckTitle, refreshNotebookCover } from '../world/objects.js';
 import { addObject, removeObject, rebuildColliders, rebuildLinks, updateRoomId, makeOutline, removeOutline, setCeilingsVisible, worldCenter, rebuildRoom } from '../world/world.js';
 import { snapshotRecords, pushDelete, worldUndo, worldRedo } from './worldHistory.js';
 import { roomAt } from '../world/rooms.js';
@@ -14,7 +14,7 @@ import {
   renderRoomBuilder, selectRoom, selectedRoomId, exitPlanView, disposeRoomBuild,
   tickPlanLabels, roomBuildApi, setRoomTool, roomTool, resizePlanCamera,
 } from './roomBuild.js';
-import { FURNITURE_DEFAULTS, FURNITURE_KINDS, LAMP_KINDS, BULB_PRESETS, isLampKind, defaultFlashcardsData } from '../save/schema.js';
+import { FURNITURE_DEFAULTS, FURNITURE_KINDS, LAMP_KINDS, BULB_PRESETS, isLampKind, defaultFlashcardsData, defaultNotebookData } from '../save/schema.js';
 import { parseLength, uid, nowISO, deepClone, escapeHTML } from '../util.js';
 import { typeLabel, duplicate } from '../interact.js';
 import { updateRoom } from '../player.js';
@@ -40,7 +40,7 @@ export function initBuild() {
   group('Furniture', FURNITURE_KINDS);
   group('Lights', LAMP_KINDS);
   const h = document.createElement('h4'); h.textContent = 'Boards & papers'; box.appendChild(h);
-  for (const [label, fn] of [['＋ Whiteboard (stand)', () => placeSpecial('stand')], ['＋ Pinboard', () => placeSpecial('pinboard')], ['＋ Paper', () => placeSpecial('paper')], ['＋ Flashcards', () => placeSpecial('flashcards')]]) { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; box.appendChild(b); }
+  for (const [label, fn] of [['＋ Whiteboard (stand)', () => placeSpecial('stand')], ['＋ Pinboard', () => placeSpecial('pinboard')], ['＋ Paper', () => placeSpecial('paper')], ['＋ Flashcards', () => placeSpecial('flashcards')], ['＋ Notebook', () => placeSpecial('notebook')]]) { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; box.appendChild(b); }
   if (app.ui) { app.ui.syncSnapUi = syncSnapUi; app.ui.resizePlanCamera = resizePlanCamera; }
   const roomsHead = document.createElement('h4'); roomsHead.textContent = 'Rooms'; box.appendChild(roomsHead);
   for (const [label, tool] of [['＋ New room (drag)', 'create'], ['＋ Doorway', 'door'], ['＋ Window', 'window']]) {
@@ -157,7 +157,7 @@ function ridersFor(recs) {
   for (const r of app.objects.values()) {
     if (ids.has(r.obj.id)) continue;
     const o = r.obj;
-    const small = o.type === 'paper' || o.type === 'image' || o.type === 'flashcards' || (o.type === 'furniture' && ['deskLamp', 'lantern', 'typewriter'].includes(o.data.kind));
+    const small = o.type === 'paper' || o.type === 'image' || o.type === 'flashcards' || o.type === 'notebook' || (o.type === 'furniture' && ['deskLamp', 'lantern', 'typewriter'].includes(o.data.kind));
     if (!small) continue;
     const p = r.root.position;
     if (boxes.some((b) => p.x >= b.min.x - 0.02 && p.x <= b.max.x + 0.02 && p.z >= b.min.z - 0.02 && p.z <= b.max.z + 0.02 && p.y >= b.min.y + 0.02 && p.y <= b.max.y + 0.08)) out.push(r);
@@ -359,6 +359,7 @@ function placeSpecial(what) {
   if (what === 'stand') obj = { id: uid('wbd'), type: 'whiteboard', title: nextTitle('Whiteboard'), data: { mount: 'stand', size: [1.6, 1.0], canvas: { w: 1600, h: 1000 }, background: '#ffffff', layers: [] }, transform: { position: [t.x, 0, t.z], rotation: [0, 0, 0] } };
   else if (what === 'pinboard') obj = { id: uid('pin'), type: 'pinboard', title: nextTitle('Pinboard'), data: { size: [1.6, 1.0], color: '#c49a6c' }, transform: { position: [t.x, 1.5, t.z], rotation: [0, 0, 0] } };
   else if (what === 'flashcards') obj = { id: uid('dek'), type: 'flashcards', title: nextTitle('Flashcards'), data: defaultFlashcardsData(), transform: { position: [t.x, 0.0025, t.z], rotation: [-Math.PI / 2, 0, 0] } };
+  else if (what === 'notebook') obj = { id: uid('nbk'), type: 'notebook', title: nextTitle('Notebook'), data: defaultNotebookData(), transform: { position: [t.x, 0.0025, t.z], rotation: [-Math.PI / 2, 0, 0] } };
   else obj = { id: uid('pap'), type: 'paper', title: nextTitle('Paper'), data: { bodyFormat: 'tiptap-json/1', body: { type: 'doc', content: [{ type: 'paragraph' }] }, color: '#fffdf6', size: [0.32, 0.42] }, transform: { position: [t.x, 0.0025, t.z], rotation: [-Math.PI / 2, 0, 0] } };
   Object.assign(obj, { roomId: room.id, createdAt: now, editedAt: now });
   const rec = addObject(obj);
@@ -418,7 +419,7 @@ export function renderPanel() {
   }
   const rec = recs[0], o = rec.obj, d = o.data;
   p.appendChild(el('h3', { textContent: typeLabel(o) }));
-  const name = el('input', { value: o.title }); name.onchange = () => { o.title = name.value.trim() || o.title; if (o.type === 'paper') refreshPaper(rec); if (o.type === 'flashcards') refreshDeckTitle(rec); changed(rec, false); };
+  const name = el('input', { value: o.title }); name.onchange = () => { o.title = name.value.trim() || o.title; if (o.type === 'paper') refreshPaper(rec); if (o.type === 'flashcards') refreshDeckTitle(rec); if (o.type === 'notebook') refreshNotebookCover(rec); changed(rec, false); };
   row(p, 'Name', name);
   const roomSel = el('select'); for (const r of app.doc.rooms) roomSel.appendChild(el('option', { value: r.id, textContent: r.name, selected: r.id === o.roomId }));
   roomSel.onchange = () => {
@@ -440,7 +441,7 @@ export function renderPanel() {
     row(p, 'Size W H', mathInput(d.size[0], (v) => { d.size[0] = v; changed(rec); }, { min: 0.05 }), mathInput(d.size[1], (v) => { d.size[1] = v; changed(rec); }, { min: 0.05 }));
   }
   // color
-  const colorKey = o.type === 'furniture' || o.type === 'pinboard' || o.type === 'paper' || o.type === 'flashcards' ? 'color' : o.type === 'whiteboard' ? 'background' : null;
+  const colorKey = o.type === 'furniture' || o.type === 'pinboard' || o.type === 'paper' || o.type === 'flashcards' || o.type === 'notebook' ? 'color' : o.type === 'whiteboard' ? 'background' : null;
   if (colorKey) { const c = el('input', { type: 'color', value: d[colorKey] || '#ffffff' }); c.oninput = () => { d[colorKey] = c.value; }; c.onchange = () => { if (o.type === 'paper') { refreshPaper(rec); changed(rec, false); } else if (o.type === 'whiteboard') { rec.redraw(); changed(rec, false); } else changed(rec); }; row(p, o.type === 'whiteboard' ? 'Board color' : 'Color', c); }
   // position / rotation
   const pos = o.transform.position;

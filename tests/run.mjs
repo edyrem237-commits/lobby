@@ -2735,7 +2735,7 @@ await test('profiler overlay, quality presets, and continuous benchmark toggle',
 
   const exported = JSON.parse(await L(p, () => window.__lobby.exportText()));
   assert(exported.schemaVersion === 2, 'schema stays 2');
-  assert(exported.appVersion === '0.8.1', 'appVersion 0.8.1, got ' + exported.appVersion);
+  assert(exported.appVersion === '0.8.2', 'appVersion 0.8.2, got ' + exported.appVersion);
   assert(exported.settings.performance.qualityPreset === 'medium', 'preset persisted in export');
   assert(validateV2(exported), 'export validates: ' + JSON.stringify(validateV2.errors?.slice(0, 3)));
 

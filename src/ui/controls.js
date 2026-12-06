@@ -155,12 +155,13 @@ export function renderHelp() {
   rows.push('<tr><td><kbd>Esc</kbd></td><td>Close the open editor / search / dialog (saves). While walking the browser releases the mouse; click the view to walk again. In build mode: deselect.</td></tr>');
   rows.push('<tr><td>Paper editor</td><td><kbd>Ctrl B</kbd> bold, <kbd>Ctrl I</kbd> italic, <kbd>Ctrl U</kbd> underline, <kbd>Ctrl Z</kbd> / <kbd>Ctrl Shift Z</kbd> undo/redo (the text editor\'s own keys)</td></tr>');
   rows.push('<tr><td>Flashcards</td><td><kbd>Space</kbd> or <kbd>F</kbd> or click the card to flip, <kbd>←</kbd> <kbd>→</kbd> previous/next card, <kbd>Esc</kbd> close. Movement keys do not walk while the deck is open.</td></tr>');
+  rows.push('<tr><td>Notebook</td><td><kbd>←</kbd> <kbd>→</kbd> (or <kbd>PageUp</kbd> <kbd>PageDown</kbd>, or click / drag a page corner) turn pages, <kbd>T</kbd> text · <kbd>P</kbd> pen · <kbd>L</kbd> line · <kbd>E</kbd> eraser, <kbd>Ctrl Z</kbd> / <kbd>Ctrl Y</kbd> undo/redo on the highlighted page, <kbd>Esc</kbd> closes. Movement keys do not walk while it is open.</td></tr>');
   rows.push('<tr><td>Build mode mouse</td><td>Click select, Shift-click multi, drag move (hold Alt: no snap), left-drag orbit, right-drag pan, wheel zoom</td></tr>');
   if ($('helpTable')) $('helpTable').innerHTML = rows.join('');
   const k = (id) => L(id);
   if ($('startKeys')) $('startKeys').innerHTML = [
     `<div>${k('forward')} ${k('left')} ${k('back')} ${k('right')} move · ${k('sprint')} run · ${k('jump')} jump · mouse to look</div>`,
-    `<div>${k('interact')} open/edit (papers, boards, images, flashcard decks) · hold ${k('carry')} carry · ${k('contextMenu')} menu · ${k('newPaper')} new paper · ${k('importImage')} image · ${k('find')} find · ${k('build')} build</div>`,
+    `<div>${k('interact')} open/edit (papers, boards, images, flashcard decks, notebooks) · hold ${k('carry')} carry · ${k('contextMenu')} menu · ${k('newPaper')} new paper · ${k('importImage')} image · ${k('find')} find · ${k('build')} build</div>`,
     `<div>Hold ${k('freeCursor')} for a mouse cursor (release to keep walking) · <kbd>Esc</kbd> releases the mouse; click the view to walk again · ${k('help')} help</div>`,
   ].join('');
 }

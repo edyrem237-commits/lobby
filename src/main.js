@@ -18,6 +18,7 @@ import { initPaperEditor, openPaper, closePaper, paperEditorState, paperDoodleAp
 import { initBoardEditor, openBoard, closeBoard, addAssetToBoard, boardEditorState, boardEditorApi } from './ui/boardEditor.js';
 import { initImageViewer, openImage, closeImage, imageViewerState, imageDoodleApi } from './ui/imageViewer.js';
 import { initFlashcards, openFlashcards, closeFlashcards, flashcardsState, flipCard, nextCard, prevCard, addCard, setCurrentText, deleteCurrentCard, shuffleDeck, gotoCard, addStroke, cardArt, setCardColor } from './ui/flashcards.js';
+import { initNotebook, openNotebook, closeNotebook, notebookState, notebookApi } from './ui/notebook.js';
 import { initTypewriter, openTypewriter, closeTypewriter, typewriterState, typewriterApi, isTypewriter, onTypewriterKey, updateTypewriter, isTypewriterBusy } from './ui/typewriter.js';
 import { initSearch, openSearch, closeSearch, searchState, updateOffscreenArrow, findObjects, teleportTo, faceObject } from './ui/search.js';
 import { initBuild, enterBuild, exitBuild, updateBuild, buildKey, buildApi, renderPanel, selectIds, focus as buildFocus } from './ui/build.js';
@@ -82,6 +83,7 @@ function openObject(rec) {
   else if (t === 'whiteboard') openBoard(rec);
   else if (t === 'image') openImage(rec);
   else if (t === 'flashcards') openFlashcards(rec);
+  else if (t === 'notebook') openNotebook(rec);
   else if (isTypewriter(rec.obj)) openTypewriter(rec);
   else if (rec.lamp) I.toggleLamp(rec);
   else toast(`${rec.obj.title}: press B (build mode) to edit furniture`);
@@ -166,7 +168,7 @@ function keybindsChanged() {
 // ---------- load handling ----------
 let lightingReady = false;
 S.setOnLoaded((doc) => {
-  closePaper(false, true); if (boardEditorState().open) closeBoard(false); closeImage(); closeSearch(false); closeFlashcards(); closeTypewriter(); requestRender();
+  closePaper(false, true); if (boardEditorState().open) closeBoard(false); closeImage(); closeSearch(false); closeFlashcards(); closeNotebook(); closeTypewriter(); requestRender();
   if (app.mode === 'build') exitBuild();
   app.carrying = null;
   loadWorld(doc);
@@ -291,6 +293,7 @@ window.addEventListener('keydown', (e) => {
     if (app.mode === 'board') { e.preventDefault(); closeBoard(true); return; }
     if (app.mode === 'image') { e.preventDefault(); closeImage(); return; }
     if (app.mode === 'flashcards') { e.preventDefault(); closeFlashcards(); return; }
+    if (app.mode === 'notebook') { e.preventDefault(); closeNotebook(); return; }
     if (app.mode === 'typewriter') { e.preventDefault(); closeTypewriter(); return; }
     if (app.mode === 'search') { e.preventDefault(); closeSearch(); return; }
   }
@@ -358,6 +361,7 @@ $('btnNewPaper').onclick = () => { if (app.mode === 'build') exitBuild(); const 
 $('btnNewImage').onclick = () => pickImageFile();
 $('btnNewBoard').onclick = () => { if (app.mode === 'build') { exitBuild(); } const r = I.newStandBoard(); if (r) toast(`Placed "${r.obj.title}" in front of you`); };
 $('btnNewDeck').onclick = () => { if (app.mode === 'build') exitBuild(); const r = I.newDeck(); if (r) { toast(`Placed "${r.obj.title}" in front of you`); openFlashcards(r); } };
+$('btnNewNotebook').onclick = () => { if (app.mode === 'build') exitBuild(); const r = I.newNotebook(); if (r) { toast(`Placed "${r.obj.title}" in front of you`); openNotebook(r); } };
 $('btnBuild').onclick = () => (app.mode === 'build' ? exitBuild() : enterBuild());
 $('btnExport').onclick = () => S.exportSave();
 $('btnImport').onclick = () => { $('fileSave').value = ''; $('fileSave').click(); };
@@ -515,7 +519,7 @@ function recordAvg() {
 }
 
 // ---------- boot ----------
-initControls({ onChange: keybindsChanged }); initPaperEditor(); initBoardEditor(); initImageViewer(); initFlashcards(); initColorPicker(); initTypewriter(); initSearch(); initBuild();
+initControls({ onChange: keybindsChanged }); initPaperEditor(); initBoardEditor(); initImageViewer(); initFlashcards(); initNotebook(); initColorPicker(); initTypewriter(); initSearch(); initBuild();
 setHighlightIdsFn(highlightIds);
 resize();
 window.addEventListener('beforeunload', () => { if (app.dirty) S.autosave.flush(); });
@@ -583,6 +587,7 @@ window.__lobby = {
   tweening: () => I.tweensActive(),
   newPaper: () => I.newPaper()?.obj.id,
   newDeck: () => I.newDeck()?.obj.id,
+  newNotebook: () => I.newNotebook()?.obj.id,
   deleteHovered() { this.hover(); if (app.hover) I.deleteWithUndo(app.hover.obj.id); },
   paperEditor: () => paperEditorState(),
   paperApi: paperDoodleApi,
@@ -590,6 +595,8 @@ window.__lobby = {
   imageApi: imageDoodleApi,
   flashcards: () => flashcardsState(),
   flashcardsApi: { flip: flipCard, next: nextCard, prev: prevCard, add: addCard, edit: setCurrentText, delete: deleteCurrentCard, shuffle: shuffleDeck, goto: gotoCard, close: closeFlashcards, addStroke, art: cardArt, setColor: setCardColor },
+  notebook: () => notebookState(),
+  notebookApi,
   typewriter: () => typewriterState(),
   typewriterApi,
   board: () => ({ ...boardEditorState(), api: undefined }),

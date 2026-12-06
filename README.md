@@ -100,7 +100,7 @@ src/
   player.js                walk / run / jump, collision (including standing on furniture)
   state.js util.js interact.js saveio.js
   world/                   rooms, objects, furniture + lamps, lighting, paper/board texture rendering
-  ui/                      paper editor (Tiptap), flashcard overlay, whiteboard editor, image viewer, Ctrl+F search, build mode, assets
+  ui/                      paper editor (Tiptap), flashcard overlay, notebook overlay, whiteboard editor, image viewer, Ctrl+F search, build mode, assets
   save/                    schema defaults, storage, example data, migrations/ (runner, v1.js, _template.js)
   index.template.html styles.css
 schema/lobby-save.v1.schema.json
@@ -117,6 +117,14 @@ Build mode can create rooms (drag a rectangle or type W × D × H), resize, move
 ## App 0.8.1
 
 A wall can border several rooms (a hallway with rooms side by side, an L-shaped arrangement, partial overlaps). Every neighbour is tracked with its own shared segment (`src/world/adjacency.js`). A doorway connects to the room actually behind its exact span: the mate is cut in that room at that room's own offset. A doorway that would cross into the next room, or run past the end of the shared segment, is slid inside the one room behind its centre (and narrowed if it must); a click with no room behind it, or a segment under 0.9 m, is rejected with a message. Moving or resizing a room re-resolves its connections: stale mates are removed from the neighbours, doorways keep their world position on resize, and a fresh mate is cut in whichever room now backs each doorway. Deleting a room removes only its own mates. Culling portals keep every room behind an opening. Plan view draws doorways (green) and windows (blue).
+
+## App 0.8.2 (candidate): notebook
+
+A **notebook** is a small 3D object (15 × 21 cm) with a colored cover, a title label, an elastic band and a block of pages. Place one with **＋ Notebook** in the top bar or **＋ Notebook** in the Build catalog. It is a normal portable object: hold the carry key to pick it up, release to drop it on a desk or the floor, `E` or the right-click menu opens it, Delete removes it, and `Ctrl+Z` brings it back (`Ctrl+Y` / `Ctrl+Shift+Z` delete it again).
+
+Opening it shows two facing pages. Turn pages with `←` `→` (or `PageUp` / `PageDown`), the ‹ › buttons, or by clicking or dragging a page corner; the page turns with a short flip. Tools: `T` text box (click or drag to place, click a box to edit, drag it to move), `P` pen, `L` line (hold `Shift` to snap the angle), `E` eraser (strokes, lines and text boxes). Text uses the whiteboard's font picker (including imported fonts), size and color. `+ Page` inserts a blank page after the highlighted page, `Delete page` removes it (with an Undo button; the last page is cleared instead). The title field is the cover title and the swatches change the cover color; both show on the 3D object. Paper can be ruled, grid or plain. `Ctrl+Z` / `Ctrl+Y` undo and redo on the highlighted page while the notebook is open.
+
+Page content is drawn only while the notebook is open; a closed notebook costs one small cover texture and a few meshes, and the cover texture hides beyond 7 m like flashcard decks do. Format notes are in `SAVEFORMAT.md` (additive, schema version stays 2). Tests: `LOBBY_HTML=versions/lobby-v0.8.2-notebook.html node tests/notebook.mjs`.
 
 ## Releases
 
